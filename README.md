@@ -13,7 +13,7 @@ The bot doesn't guess. It has an exact copy of vanilla player physics (input han
 - **Run-ups.** For a long jump from a standstill, it backs up to the far edge of the block first.
 - **Steers mid-air.** It holds or releases W and S in the air, and steers around overhangs, to land in the middle.
 - **Drops.** It walks off edges onto lower blocks when that lands better than jumping.
-- **Smooth camera.** The camera eases toward the next block instead of snapping. It uses W/A/S/D to re-center itself so it never has to spin around.
+- **Smooth camera.** The camera eases toward the next block and blends on every rendered frame, not just once per tick. It uses W/A/S/D to re-center itself so it never has to spin around.
 - **Safe stop.** Pressing J mid-jump finishes the jump, lands and brakes before letting go. Press J twice to stop instantly.
 
 ## Install
@@ -29,7 +29,7 @@ The bot doesn't guess. It has an exact copy of vanilla player physics (input han
 | `J` key / `/parkour` | Toggle the bot (a press mid-jump stops safely after landing) |
 | `/parkour on` / `off` | Turn on / stop safely |
 | `/parkour wait <seconds>` | How long to watch for the closest block before each jump (default 1) |
-| `/parkour wait elite` | As fast as survival allows: 0.1 s check, keeps momentum, fast turns |
+| `/parkour wait elite` | As fast as possible: spots the next block mid-air, jumps the moment it lands, keeps sprinting instead of braking, takes the first safe jump |
 | `/parkour stats` | Jumps and landings so far |
 
 ## Build from source

@@ -166,9 +166,9 @@
   <div class="grid">
     <div class="card"><div class="icon" style="background:#0c2a3d">🎯</div><h3>Always the closest block</h3><p>Scans up, across and down to 8 blocks below, and always picks the closest new block. If it can't see one, it searches wider.</p></div>
     <div class="card"><div class="icon" style="background:#26300f">⏳</div><h3>Waits for late blocks</h3><p>Watches for a moment before each jump, so it doesn't fall for a block that loads late or a farther block that spawns first.</p></div>
-    <div class="card"><div class="icon" style="background:#33270b">⚡</div><h3>Elite mode</h3><p><code>/parkour wait elite</code> jumps as soon as the next block shows up, keeps its momentum and turns fast. As quick as survival allows.</p></div>
+    <div class="card"><div class="icon" style="background:#33270b">⚡</div><h3>Elite mode</h3><p><code>/parkour wait elite</code> spots the next block while still in the air, jumps the moment it lands, and keeps sprinting between jumps instead of braking.</p></div>
     <div class="card"><div class="icon" style="background:#2c1530">🛫</div><h3>Run-ups &amp; air steering</h3><p>Backs up to the far edge for long jumps from a standstill, and steers in the air to land dead center, even around overhangs.</p></div>
-    <div class="card"><div class="icon" style="background:#0f2a26">🎥</div><h3>Smooth camera</h3><p>The camera eases toward the next block instead of snapping. To re-center, it strafes with W/A/S/D instead of spinning around.</p></div>
+    <div class="card"><div class="icon" style="background:#0f2a26">🎥</div><h3>Smooth camera</h3><p>The camera eases toward the next block and blends smoothly on every frame, not just 20 times a second. To re-center, it strafes with W/A/S/D instead of spinning around.</p></div>
     <div class="card"><div class="icon" style="background:#301418">🛑</div><h3>Safe stop</h3><p>Press <kbd>J</kbd> mid-jump and it finishes the jump, lands and brakes before handing control back. Press twice to stop instantly.</p></div>
   </div>
 </section>
@@ -210,7 +210,7 @@
     <tr><td><kbd>J</kbd> &nbsp;or&nbsp; <code>/parkour</code></td><td>Start / stop. A press mid-jump stops safely after landing; press again to stop instantly.</td></tr>
     <tr><td><code>/parkour on</code> · <code>/parkour off</code></td><td>Turn on, or stop safely.</td></tr>
     <tr><td><code>/parkour wait &lt;seconds&gt;</code></td><td>How long it watches for the closest block before each jump. Default <code>1</code>; <code>0</code> turns it off.</td></tr>
-    <tr><td><code>/parkour wait elite</code></td><td><span class="elite">Elite mode:</span> 0.1 s check, keeps momentum between jumps, fast turns.</td></tr>
+    <tr><td><code>/parkour wait elite</code></td><td><span class="elite">Elite mode:</span> looks ahead mid-air, jumps the moment it lands, keeps sprinting instead of braking, takes the first safe jump.</td></tr>
     <tr><td><code>/parkour stats</code></td><td>Jumps and landings so far.</td></tr>
   </table>
 </section>

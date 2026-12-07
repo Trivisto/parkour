@@ -46,6 +46,10 @@ public final class Bot {
 	public boolean stopping;             // J pressed mid-run: finish the jump, land, brake, then turn off
 	private int noTargetTicks;           // how long we've seen no next block (to search wider)
 	private int edgeRefusals;            // times we refused a jump that would miss
+	private float lastYaw, lastPitch;    // view at the start of the tick, for frame-smooth camera
+	private boolean steered;
+	private BlockPos preCandidate;       // elite: the block after the one we're flying to, seen mid-air
+	private int preStable;
 	private BlockPos candidate;          // closest block seen right now
 	private int stableTicks;             // how long that candidate has been the closest
 	private Vec3 aim = Vec3.ZERO;       // offset from the target's center we steer at (to go around overhangs)
@@ -80,6 +84,8 @@ public final class Bot {
 		noTargetTicks = 0;
 		edgeRefusals = 0;
 		aim = Vec3.ZERO;
+		preCandidate = null;
+		preStable = 0;
 	}
 
 	/** Stop safely: never let go of the controls in the middle of a jump. */
@@ -109,6 +115,9 @@ public final class Bot {
 		Level level = mc.level;
 		Sim.Consts consts = Sim.Consts.of(p);
 		Sim.State now = Sim.of(p);
+		lastYaw = p.getYRot();
+		lastPitch = p.getXRot();
+		steered = true;
 
 		// Stopping: keep flying the jump, land, brake to a stop on the block, then let go.
 		if (stopping) {
@@ -156,8 +165,15 @@ public final class Bot {
 					platform = platformOf(level, support);
 					visited.addAll(platform);
 					target = null;
-					candidate = null;
-					stableTicks = 0;
+					if (elite && onTarget && preCandidate != null && standable(level, preCandidate)) {
+						candidate = preCandidate;            // already watched it in the air
+						stableTicks = preStable;
+					} else {
+						candidate = null;
+						stableTicks = 0;
+					}
+					preCandidate = null;
+					preStable = 0;
 					runupPoint = null;
 					runupDone = false;
 				}
@@ -190,11 +206,39 @@ public final class Bot {
 			target = null;
 		}
 
+		// Elite: while flying, already look for the block after the one we're landing on.
+		if (elite && target != null && !p.onGround()) {
+			BlockPos savedCur = current;
+			Set<BlockPos> savedPlat = platform;
+			current = target;
+			platform = targetPlatform;
+			BlockPos nc = findTarget(level, p, false);
+			current = savedCur;
+			platform = savedPlat;
+			if (nc != null && nc.equals(preCandidate)) preStable++;
+			else { preCandidate = nc; preStable = 0; }
+		}
+
 		if (target == null) {
 			waitTicks++;
 			if (current == null) status = "looking for a block to stand on";
 			else if (candidate == null) status = noTargetTicks > 40 ? "searching wider for the next block..." : "waiting for the next block...";
 			else status = "watching " + candidate.toShortString() + " (" + (settleTicks - stableTicks) + " ticks)";
+			// Elite: don't brake while making sure - keep sprinting at the block we're watching if that's safe.
+			if (elite && candidate != null && current != null && p.onGround()) {
+				Vec3 cc = Vec3.atCenterOf(candidate);
+				Sim.Input go = new Sim.Input(yawTo(now, cc), 1, true, false);
+				Sim.State s = now.copy();
+				boolean safe = true;
+				for (int k = 0; k < Math.max(0, settleTicks - stableTicks) + 3; k++) {
+					Sim.step(s, new Sim.Input(yawTo(s, cc), 1, true, false), level, p, consts);
+					if (!s.onGround || !supportedBy(level, s, platform)) { safe = false; break; }
+				}
+				if (safe) {
+					apply(p, go);
+					return;
+				}
+			}
 			holdStill(level, p, now, consts, null);
 			return;
 		}
@@ -214,7 +258,7 @@ public final class Bot {
 		// Big turn on the ground: turn smoothly first (feet stay put), then go.
 		if (p.onGround() && !jumpedLastTick) {
 			float want = yawTo(now, aimPoint());
-			if (Math.abs(Mth.wrapDegrees(want - p.getYRot())) > (elite ? 50 : 30)) {
+			if (Math.abs(Mth.wrapDegrees(want - p.getYRot())) > (elite ? 100 : 30)) {
 				status = "turning";
 				holdStill(level, p, now, consts, runupPoint != null && !runupDone ? runupPoint : new Vec3(now.x, now.y, now.z));
 				return;
@@ -236,7 +280,7 @@ public final class Bot {
 	private Sim.Input planGround(Level level, LocalPlayer p, Sim.State now, Sim.Consts c) {
 		Vec3 tc = targetCenter();
 		double dist = Math.hypot(tc.x - now.x, tc.z - now.z);
-		boolean sprintRun = dist > 2.2 || target.getY() > current.getY();
+		boolean sprintRun = (elite ? dist > 1.4 : dist > 2.2) || target.getY() > current.getY();
 
 		Plan jumpNow = bestJump(level, p, now, c);
 
@@ -278,7 +322,7 @@ public final class Bot {
 			}
 		}
 		// Jump now if it's already a clean landing and waiting doesn't make it clearly better.
-		if (jumpNow.score >= 0.38 && jumpNow.score + 0.04 >= jumpLater.score) {
+		if (jumpNow.score >= (elite ? 0.3 : 0.38) && (elite || jumpNow.score + 0.04 >= jumpLater.score)) {
 			status = "jump! score " + fmt(jumpNow.score);
 			aim = jumpNow.aim;
 			return jumpNow.first;
@@ -673,6 +717,20 @@ public final class Bot {
 		o.keyJump.setDown(in.jump());
 		o.keySprint.setDown(in.sprint());
 		p.setSprinting(in.sprint() && in.forward() > 0);
+	}
+
+	/**
+	 * End of tick: the game copies the new view into the "previous" view when the player ticks, so our turn
+	 * would show up as a jump. Put the old view back as "previous" so every rendered frame blends between them.
+	 */
+	public void afterTick() {
+		LocalPlayer p = mc.player;
+		if (!steered || p == null) return;
+		steered = false;
+		if (!enabled && !stopping) return;
+		p.yRotO = lastYaw;
+		p.xRotO = lastPitch;
+		p.yHeadRotO = lastYaw;
 	}
 
 	public void release() {

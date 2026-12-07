@@ -41,6 +41,7 @@ public class ParkourBot implements ClientModInitializer {
 			}
 		});
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+			BOT.afterTick();
 			if (++tick % 4 == 0) BOT.showStatus();
 		});
 		ClientPlayConnectionEvents.DISCONNECT.register((h, mc) -> BOT.setEnabled(false));
@@ -54,7 +55,7 @@ public class ParkourBot implements ClientModInitializer {
 						.then(literal("elite").executes(c -> {
 							BOT.elite = true;
 							BOT.settleTicks = 2;
-							say("§6ELITE mode§r: jumps as soon as the next block shows up (0.1s check), keeps momentum, fast turns.");
+							say("§6ELITE mode§r: looks ahead mid-air, jumps the moment it lands, keeps sprinting. /parkour wait 1 for normal.");
 							return 1;
 						}))
 						.then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument("seconds", com.mojang.brigadier.arguments.FloatArgumentType.floatArg(0, 10))
