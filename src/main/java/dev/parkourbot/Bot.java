@@ -166,8 +166,8 @@ public final class Bot {
 					visited.addAll(platform);
 					target = null;
 					if (elite && onTarget && preCandidate != null && standable(level, preCandidate)) {
-						candidate = preCandidate;            // already watched it in the air
-						stableTicks = preStable;
+						candidate = preCandidate;            // already watched it in the air...
+						stableTicks = Math.min(preStable, Math.max(0, settleTicks - 4)); // ...but always watch 4 ticks on the block too
 					} else {
 						candidate = null;
 						stableTicks = 0;
@@ -295,12 +295,12 @@ public final class Bot {
 			// Next step leaves the block. For lower blocks just walking off can be safer than jumping.
 			if (!next.onGround) {
 				double walkOff = bestAirScore(level, p, next, c, 1);
-				if (walkOff > jumpNow.score + 0.02 && walkOff > 0.1) {
+				if (walkOff > jumpNow.score + 0.02 && walkOff > 0.3) {
 					status = "walk off (drop) score " + fmt(walkOff);
 					return run;
 				}
 			}
-			if (jumpNow.score < -0.3 && edgeRefusals < 3) {
+			if (jumpNow.score < 0.25 && edgeRefusals < 3) {
 				// This jump would miss. Don't do it: go back and pick a better starting spot on the block.
 				edgeRefusals++;
 				status = "that jump would miss - finding a better spot";
@@ -316,19 +316,19 @@ public final class Bot {
 		if (target.getY() < current.getY() && jumpNow.score < 0.45) {
 			Sim.Input walk = new Sim.Input(yawTo(now, tc), 1, false, false);
 			double walkOff = walkOffScore(level, p, now, c, walk);
-			if (walkOff > Math.max(jumpNow.score, jumpLater.score) + 0.02 && walkOff > 0.1) {
+			if (walkOff > Math.max(jumpNow.score, jumpLater.score) + 0.02 && walkOff > 0.3) {
 				status = "walking off the edge (drop) score " + fmt(walkOff);
 				return walk;
 			}
 		}
 		// Jump now if it's already a clean landing and waiting doesn't make it clearly better.
-		if (jumpNow.score >= (elite ? 0.3 : 0.38) && (elite || jumpNow.score + 0.04 >= jumpLater.score)) {
+		if (jumpNow.score >= (elite ? 0.32 : 0.38) && (elite || jumpNow.score + 0.04 >= jumpLater.score)) {
 			status = "jump! score " + fmt(jumpNow.score);
 			aim = jumpNow.aim;
 			return jumpNow.first;
 		}
 		// Too close to need a run-up but jumping now isn't good either: fine-tune position first.
-		if (jumpNow.score >= jumpLater.score + 0.08 && jumpNow.score > 0.2) {
+		if (jumpNow.score >= jumpLater.score + 0.08 && jumpNow.score > 0.3) {
 			status = "jump! score " + fmt(jumpNow.score);
 			aim = jumpNow.aim;
 			return jumpNow.first;
@@ -454,13 +454,16 @@ public final class Bot {
 		return -5 - closest;
 	}
 
-	/** How deep the player's feet are inside the target block (0 .. 0.6). Bigger platforms count fully. */
+	/**
+	 * Landing quality, based on where the CENTER of the player is (that's what servers and parkour plugins check:
+	 * the block right under your feet). 0.6 = dead center, 0.1 = center exactly on the edge, below 0.1 = the
+	 * center hangs over air (the server may think you never landed). Bigger platforms count fully.
+	 */
 	private double inside(Sim.State s) {
 		if (targetPlatform.size() > 1) return 0.6;
-		AABB b = s.box();
-		double ox = Math.min(b.maxX, target.getX() + 1) - Math.max(b.minX, target.getX());
-		double oz = Math.min(b.maxZ, target.getZ() + 1) - Math.max(b.minZ, target.getZ());
-		return Math.max(0, Math.min(ox, oz));
+		double in = Math.min(Math.min(s.x - target.getX(), target.getX() + 1 - s.x),
+				Math.min(s.z - target.getZ(), target.getZ() + 1 - s.z));
+		return Mth.clamp(in, -0.3, 0.5) + 0.1;
 	}
 
 	// ------------------------------------------------------------------ waiting for the next block

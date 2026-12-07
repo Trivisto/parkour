@@ -54,7 +54,7 @@ public class ParkourBot implements ClientModInitializer {
 						.executes(c -> { say((BOT.elite ? "ELITE mode. " : "") + "Waits " + BOT.settleTicks / 20.0 + "s before each jump (to see the closest block). /parkour wait <seconds> or /parkour wait elite"); return 1; })
 						.then(literal("elite").executes(c -> {
 							BOT.elite = true;
-							BOT.settleTicks = 2;
+							BOT.settleTicks = 6;
 							say("§6ELITE mode§r: looks ahead mid-air, jumps the moment it lands, keeps sprinting. /parkour wait 1 for normal.");
 							return 1;
 						}))
