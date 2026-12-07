@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "parkourbot-test",
+  "version": "1.0.0",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-client-gametest": ["dev.parkourbot.test.ParkourClientTest"]
+  },
+  "depends": { "parkourbot": "*" }
+}

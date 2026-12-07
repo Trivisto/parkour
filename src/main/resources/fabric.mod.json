@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "parkourbot",
+  "version": "${version}",
+  "name": "Parkour Bot",
+  "description": "Jumps block-to-block parkour for you, using a physics simulation of every jump. Toggle with J or /parkour.",
+  "authors": ["Trivisto"],
+  "contact": {
+    "homepage": "https://trivisto.github.io/parkour",
+    "sources": "https://github.com/Trivisto/parkour",
+    "issues": "https://github.com/Trivisto/parkour/issues"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.parkourbot.ParkourBot"]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "~1.21.11",
+    "fabric-api": "*"
+  }
+}

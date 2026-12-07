@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parkour Bot - a Minecraft parkour mod that doesn't miss</title>
+<meta name="description" content="Parkour Bot is a free, open-source Fabric mod for Minecraft 1.21.11 that does block-to-block sky parkour for you, using an exact simulation of vanilla physics.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='1' y='9' width='6' height='6' fill='%2338bdf8'/><rect x='9' y='3' width='6' height='6' fill='%23a3e635'/></svg>">
+<style>
+  :root {
+    --bg: #070b16;
+    --bg2: #0d1426;
+    --card: #111a30;
+    --line: #1e2a47;
+    --text: #e6ecff;
+    --muted: #8e9bbd;
+    --sky: #38bdf8;
+    --lime: #a3e635;
+    --gold: #fbbf24;
+    --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--sky); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, kbd {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: .92em;
+  }
+  code { background: #0a1122; border: 1px solid var(--line); padding: .1em .45em; border-radius: 6px; color: #c7d4ff; }
+  kbd { background: #1a2442; border: 1px solid #2c3b66; border-bottom-width: 3px; padding: .05em .5em; border-radius: 6px; }
+
+  /* ---------- hero ---------- */
+  .hero { position: relative; min-height: 100vh; display: flex; align-items: center; overflow: hidden;
+    background: radial-gradient(1200px 600px at 70% 10%, #13224a 0%, transparent 60%),
+                radial-gradient(900px 500px at 10% 90%, #0f2a2a 0%, transparent 60%), var(--bg); }
+  #sky { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .hero-inner { position: relative; z-index: 2; max-width: 1100px; margin: 0 auto; padding: 120px 24px 80px; width: 100%; }
+  nav { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; justify-content: space-between; align-items: center;
+    max-width: 1100px; margin: 0 auto; padding: 22px 24px; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: .3px; color: var(--text); }
+  .logo svg { width: 26px; height: 26px; }
+  nav .links a { color: var(--muted); margin-left: 22px; font-size: 15px; }
+  nav .links a:hover { color: var(--text); text-decoration: none; }
+  .tag { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; color: var(--lime); background: rgba(163,230,53,.08);
+    border: 1px solid rgba(163,230,53,.25); padding: 5px 12px; border-radius: 99px; margin-bottom: 22px; }
+  h1 { font-size: clamp(42px, 7vw, 84px); line-height: 1.02; letter-spacing: -2px; font-weight: 900; max-width: 780px; }
+  h1 .grad { background: linear-gradient(90deg, var(--sky), var(--lime)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lead { color: var(--muted); font-size: clamp(17px, 2vw, 20px); max-width: 600px; margin: 22px 0 34px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 14px; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 14px 24px; border-radius: 12px; font-weight: 700; font-size: 16px; transition: transform .15s, box-shadow .15s; }
+  .btn:hover { text-decoration: none; transform: translateY(-2px); }
+  .btn.primary { background: linear-gradient(135deg, var(--sky), #22d3ee); color: #04121f; box-shadow: 0 10px 30px -10px rgba(56,189,248,.7); }
+  .btn.ghost { border: 1px solid var(--line); color: var(--text); background: rgba(17,26,48,.6); backdrop-filter: blur(6px); }
+  .btn svg { width: 18px; height: 18px; }
+  .meta { margin-top: 26px; color: var(--muted); font-size: 14px; display: flex; gap: 18px; flex-wrap: wrap; }
+  .meta span::before { content: "✓ "; color: var(--lime); }
+
+  /* ---------- sections ---------- */
+  section { max-width: 1100px; margin: 0 auto; padding: 96px 24px; }
+  .eyebrow { color: var(--sky); font-weight: 700; font-size: 13px; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 10px; }
+  h2 { font-size: clamp(30px, 4vw, 44px); letter-spacing: -1px; line-height: 1.1; margin-bottom: 16px; }
+  .sub { color: var(--muted); max-width: 640px; font-size: 18px; }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-top: 44px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
+  .stat b { display: block; font-size: 36px; letter-spacing: -1px; }
+  .stat small { color: var(--muted); }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-top: 44px; }
+  .card { background: linear-gradient(180deg, var(--card), var(--bg2)); border: 1px solid var(--line); border-radius: 18px; padding: 26px; transition: border-color .2s, transform .2s; }
+  .card:hover { border-color: #2f4170; transform: translateY(-3px); }
+  .icon { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; margin-bottom: 16px; font-size: 22px; }
+  .card h3 { font-size: 19px; margin-bottom: 6px; }
+  .card p { color: var(--muted); font-size: 15px; }
+
+  .how { display: grid; grid-template-columns: 1.1fr 1fr; gap: 48px; align-items: center; }
+  @media (max-width: 860px) { .how { grid-template-columns: 1fr; } nav .links a:not(.gh) { display: none; } }
+  .steps { counter-reset: s; list-style: none; margin-top: 26px; }
+  .steps li { counter-increment: s; position: relative; padding: 0 0 22px 52px; color: var(--muted); }
+  .steps li b { color: var(--text); display: block; }
+  .steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+    background: #13203f; border: 1px solid #2a3a66; color: var(--sky); font-weight: 800; }
+  .term { background: #050912; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 30px 60px -30px #000; }
+  .term-bar { display: flex; gap: 7px; padding: 12px 14px; border-bottom: 1px solid var(--line); background: #0a1020; }
+  .term-bar i { width: 11px; height: 11px; border-radius: 50%; background: #2a3556; }
+  .term pre { padding: 20px; font: 14px/1.75 ui-monospace, "Cascadia Code", Consolas, monospace; color: #b9c6ea; overflow-x: auto; }
+  .c-s { color: var(--sky); } .c-l { color: var(--lime); } .c-g { color: var(--gold); } .c-m { color: #5b6a92; }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 36px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+  th, td { text-align: left; padding: 16px 20px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; letter-spacing: 1px; text-transform: uppercase; background: #0e1730; }
+  tr:last-child td { border-bottom: 0; }
+  td:first-child { white-space: nowrap; }
+  .elite { color: var(--gold); font-weight: 700; }
+
+  .install { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; margin-top: 40px; }
+  .install .card b { color: var(--lime); font-size: 14px; letter-spacing: 1px; }
+
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 22px; margin-top: 12px; }
+  details summary { cursor: pointer; font-weight: 700; list-style: none; display: flex; justify-content: space-between; }
+  details summary::after { content: "+"; color: var(--sky); font-size: 20px; line-height: 1; }
+  details[open] summary::after { content: "–"; }
+  details p { color: var(--muted); margin-top: 10px; }
+
+  .cta { text-align: center; background: radial-gradient(600px 300px at 50% 0%, #173064, transparent 70%), var(--bg2);
+    border: 1px solid var(--line); border-radius: 28px; padding: 70px 24px; }
+  .cta .btns { justify-content: center; margin-top: 28px; }
+
+  footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+  footer .inner { max-width: 1100px; margin: 0 auto; padding: 30px 24px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <canvas id="sky"></canvas>
+  <nav>
+    <a class="logo" href="#"><svg viewBox="0 0 16 16"><rect x="1" y="9" width="6" height="6" rx="1" fill="#38bdf8"/><rect x="9" y="3" width="6" height="6" rx="1" fill="#a3e635"/></svg>Parkour Bot</a>
+    <div class="links">
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="#commands">Commands</a>
+      <a class="gh" href="https://github.com/Trivisto/parkour">GitHub</a>
+    </div>
+  </nav>
+  <div class="hero-inner">
+    <div class="tag">● Fabric · Minecraft 1.21.11 · Free &amp; open source</div>
+    <h1>Sky parkour that <span class="grad">doesn't miss.</span></h1>
+    <p class="lead">Parkour Bot jumps block to block for you. Before each jump it runs the exact same physics as Minecraft and tries dozens of moves, then does the one that lands in the middle of the next block.</p>
+    <div class="btns">
+      <a class="btn primary" href="https://github.com/Trivisto/parkour/releases/latest">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>
+        Download the mod
+      </a>
+      <a class="btn ghost" href="https://github.com/Trivisto/parkour">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a12 12 0 00-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.9 1.3 1.9 1.3 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 016 0C17.3 4.7 18.3 5 18.3 5c.7 1.7.3 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0012 .5z"/></svg>
+        View source
+      </a>
+    </div>
+    <div class="meta"><span>Client-side only</span><span>Press J to start</span><span>Handles late-loading blocks</span></div>
+  </div>
+</header>
+
+<section>
+  <div class="eyebrow">Tested, not guessed</div>
+  <h2>Built to never fall.</h2>
+  <p class="sub">Every change goes through an automated in-game test that builds sky courses, with jumps up, down and diagonal, and blocks that spawn late or out of order. It checks that the bot gets through without falling.</p>
+  <div class="stats">
+    <div class="stat"><b class="c-s">2,000+</b><small>blocks jumped in a row by a player</small></div>
+    <div class="stat"><b class="c-l">1:1</b><small>copy of vanilla movement physics</small></div>
+    <div class="stat"><b class="c-g">20×/s</b><small>re-plans every single tick</small></div>
+    <div class="stat"><b style="color:var(--rose)">−8 → +1</b><small>blocks of height it handles</small></div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="eyebrow">Features</div>
+  <h2>Everything a sky parkour run needs.</h2>
+  <div class="grid">
+    <div class="card"><div class="icon" style="background:#0c2a3d">🎯</div><h3>Always the closest block</h3><p>Scans up, across and down to 8 blocks below, and always picks the closest new block. If it can't see one, it searches wider.</p></div>
+    <div class="card"><div class="icon" style="background:#26300f">⏳</div><h3>Waits for late blocks</h3><p>Watches for a moment before each jump, so it doesn't fall for a block that loads late or a farther block that spawns first.</p></div>
+    <div class="card"><div class="icon" style="background:#33270b">⚡</div><h3>Elite mode</h3><p><code>/parkour wait elite</code> jumps as soon as the next block shows up, keeps its momentum and turns fast. As quick as survival allows.</p></div>
+    <div class="card"><div class="icon" style="background:#2c1530">🛫</div><h3>Run-ups &amp; air steering</h3><p>Backs up to the far edge for long jumps from a standstill, and steers in the air to land dead center, even around overhangs.</p></div>
+    <div class="card"><div class="icon" style="background:#0f2a26">🎥</div><h3>Smooth camera</h3><p>The camera eases toward the next block instead of snapping. To re-center, it strafes with W/A/S/D instead of spinning around.</p></div>
+    <div class="card"><div class="icon" style="background:#301418">🛑</div><h3>Safe stop</h3><p>Press <kbd>J</kbd> mid-jump and it finishes the jump, lands and brakes before handing control back. Press twice to stop instantly.</p></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="how">
+    <div>
+      <div class="eyebrow">How it works</div>
+      <h2>It plays the jump in its head first.</h2>
+      <p class="sub">Inside the mod is a copy of Minecraft's player movement: sprint-jump boost, air drag, gravity, block friction and real block collisions.</p>
+      <ol class="steps">
+        <li><b>Find the next block</b>The closest new block it could stand on, waiting a moment in case a closer one shows up.</li>
+        <li><b>Simulate every option</b>Sprint-jump or plain jump, now or one step later, with dozens of ways to steer in the air.</li>
+        <li><b>Score the landing</b>How far inside the block it ends up, even after sliding to a stop.</li>
+        <li><b>Do the best one, then re-plan</b>Twenty times a second, all the way down.</li>
+      </ol>
+    </div>
+    <div class="term">
+      <div class="term-bar"><i></i><i></i><i></i></div>
+<pre><span class="c-m">// action bar while it runs</span>
+<span class="c-s">Parkour</span> watching 12,-8,40 <span class="c-m">(6 ticks)</span>
+<span class="c-s">Parkour</span> backing up for a run-up
+<span class="c-s">Parkour</span> jump! score <span class="c-l">0.58</span>
+<span class="c-s">Parkour</span> flying, landing score <span class="c-l">0.60</span>
+<span class="c-s">Parkour</span> walk off (drop) score <span class="c-l">0.55</span>
+<span class="c-s">Parkour</span> jump! score <span class="c-l">0.52</span>
+
+<span class="c-m">// score = how deep inside the next block</span>
+<span class="c-m">// it lands (0.60 = dead center)</span></pre>
+    </div>
+  </div>
+</section>
+
+<section id="commands">
+  <div class="eyebrow">Commands</div>
+  <h2>Simple controls.</h2>
+  <table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td><kbd>J</kbd> &nbsp;or&nbsp; <code>/parkour</code></td><td>Start / stop. A press mid-jump stops safely after landing; press again to stop instantly.</td></tr>
+    <tr><td><code>/parkour on</code> · <code>/parkour off</code></td><td>Turn on, or stop safely.</td></tr>
+    <tr><td><code>/parkour wait &lt;seconds&gt;</code></td><td>How long it watches for the closest block before each jump. Default <code>1</code>; <code>0</code> turns it off.</td></tr>
+    <tr><td><code>/parkour wait elite</code></td><td><span class="elite">Elite mode:</span> 0.1 s check, keeps momentum between jumps, fast turns.</td></tr>
+    <tr><td><code>/parkour stats</code></td><td>Jumps and landings so far.</td></tr>
+  </table>
+</section>
+
+<section id="install">
+  <div class="eyebrow">Install</div>
+  <h2>Up and running in a minute.</h2>
+  <div class="install">
+    <div class="card"><b>STEP 1</b><h3>Get Fabric</h3><p>Install <a href="https://fabricmc.net/use/">Fabric Loader</a> for Minecraft 1.21.11, plus <a href="https://modrinth.com/mod/fabric-api">Fabric API</a>.</p></div>
+    <div class="card"><b>STEP 2</b><h3>Add the mod</h3><p><a href="https://github.com/Trivisto/parkour/releases/latest">Download the jar</a> and drop it in <code>.minecraft/mods</code>.</p></div>
+    <div class="card"><b>STEP 3</b><h3>Jump</h3><p>Stand on the first block, face roughly where the course goes, and press <kbd>J</kbd>.</p></div>
+  </div>
+
+  <details><summary>Does it work on servers?</summary><p>It's client-side, so it works anywhere you can play. But many multiplayer servers don't allow bots or movement automation, so check a server's rules before using it there. You're responsible for where you use it.</p></details>
+  <details><summary>It's standing still. Is it stuck?</summary><p>It's probably waiting for the next block to load (the action bar says so). If it sees nothing for 2 seconds it searches a wider area on its own.</p></details>
+  <details><summary>Will it take fall damage on big drops?</summary><p>It can land on blocks up to 8 below, but in survival any drop over about 3 blocks hurts, just like when you do it yourself.</p></details>
+  <details><summary>Can I build it myself?</summary><p>Yes, it's MIT-licensed. Clone the repo and run <code>./gradlew build</code>. <code>./gradlew runClientGameTest</code> runs the automated sky-course test.</p></details>
+</section>
+
+<section>
+  <div class="cta">
+    <h2>Stop falling. Start flying.</h2>
+    <p class="sub" style="margin:0 auto">Free, open source and just a few dozen kilobytes.</p>
+    <div class="btns">
+      <a class="btn primary" href="https://github.com/Trivisto/parkour/releases/latest">Download Parkour Bot</a>
+      <a class="btn ghost" href="https://github.com/Trivisto/parkour">Star on GitHub</a>
+    </div>
+  </div>
+</section>
+
+<footer><div class="inner">
+  <span>© 2026 Trivisto · MIT License</span>
+  <span>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</span>
+</div></footer>
+
+<script>
+// Floating blocks with a little player hopping across them.
+(() => {
+  const c = document.getElementById('sky'), g = c.getContext('2d');
+  const colors = ['#38bdf8', '#a3e635', '#fbbf24', '#fb7185', '#c084fc', '#e2e8f0', '#f97316'];
+  let W, H, blocks = [], stars = [], player, S;
+  function resize() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    W = c.clientWidth; H = c.clientHeight;
+    c.width = W * dpr; c.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    S = Math.max(26, Math.min(44, W / 32));
+    stars = Array.from({length: 120}, () => ({x: Math.random() * W, y: Math.random() * H, r: Math.random() * 1.3, t: Math.random() * 6}));
+    blocks = []; let x = W * 0.42, y = H * 0.62;
+    for (let i = 0; i < 40; i++) {
+      blocks.push({x, y, col: colors[i % colors.length], a: 1});
+      x += S * (2.2 + Math.random() * 1.6); y += S * (Math.random() * 2 - 1.1);
+      y = Math.max(H * 0.3, Math.min(H * 0.85, y));
+    }
+    player = {i: 0, t: 0};
+  }
+  function cube(x, y, col, a) {
+    g.globalAlpha = a;
+    g.fillStyle = col; g.fillRect(x, y, S, S);
+    g.fillStyle = 'rgba(255,255,255,.28)'; g.fillRect(x, y, S, S * 0.18);
+    g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(x, y + S * 0.82, S, S * 0.18);
+    g.globalAlpha = 1;
+  }
+  let cam = 0, last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    g.clearRect(0, 0, W, H);
+    for (const s of stars) { s.t += dt; g.globalAlpha = 0.35 + 0.35 * Math.sin(s.t * 1.5); g.fillStyle = '#cfe0ff'; g.fillRect(s.x, s.y, s.r * 2, s.r * 2); }
+    g.globalAlpha = 1;
+    // player hops from block i to i+1
+    player.t += dt / 0.55;
+    if (player.t >= 1) {
+      player.t = 0; player.i++;
+      const lastB = blocks[blocks.length - 1];
+      blocks.push({x: lastB.x + S * (2.2 + Math.random() * 1.6), y: Math.max(H * 0.3, Math.min(H * 0.85, lastB.y + S * (Math.random() * 2 - 1.1))), col: colors[(player.i + 40) % colors.length], a: 0});
+    }
+    const a = blocks[player.i], b = blocks[player.i + 1];
+    const t = player.t, ease = t < 0.15 ? 0 : (t - 0.15) / 0.85;
+    const px = a.x + (b.x - a.x) * ease + S * 0.5;
+    const py = a.y + (b.y - a.y) * ease - Math.sin(Math.PI * ease) * S * 1.6;
+    cam += ((px - W * 0.38) - cam) * Math.min(1, dt * 3);
+    g.save(); g.translate(-cam, 0);
+    for (let i = Math.max(0, player.i - 12); i < blocks.length; i++) {
+      const k = blocks[i];
+      k.a = Math.min(1, k.a + dt * 2);
+      if (i < player.i - 3) k.a = Math.max(0, k.a - dt * 4);
+      if (k.x - cam > -S && k.x - cam < W + S) cube(k.x, k.y, k.col, k.a * 0.95);
+    }
+    // arc preview
+    g.strokeStyle = 'rgba(56,189,248,.35)'; g.setLineDash([4, 6]); g.lineWidth = 2; g.beginPath();
+    for (let e = 0; e <= 1.0001; e += 0.05) {
+      const x = a.x + (b.x - a.x) * e + S * 0.5, y = a.y + (b.y - a.y) * e - Math.sin(Math.PI * e) * S * 1.6 - S * 0.9;
+      e === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+    }
+    g.stroke(); g.setLineDash([]);
+    // player: body + head
+    const w = S * 0.42, h = S * 0.9;
+    g.fillStyle = '#e6ecff'; g.fillRect(px - w / 2, py - h, w, h * 0.62);
+    g.fillStyle = '#38bdf8'; g.fillRect(px - w / 2, py - h * 0.38, w, h * 0.38);
+    g.fillStyle = '#ffd7b0'; g.fillRect(px - w * 0.45, py - h - w * 0.9, w * 0.9, w * 0.9);
+    g.restore();
+    // vignette for readability
+    const grd = g.createLinearGradient(0, 0, W * 0.75, 0);
+    grd.addColorStop(0, 'rgba(7,11,22,.92)'); grd.addColorStop(0.55, 'rgba(7,11,22,.45)'); grd.addColorStop(1, 'rgba(7,11,22,0)');
+    g.fillStyle = grd; g.fillRect(0, 0, W, H);
+    requestAnimationFrame(frame);
+  }
+  addEventListener('resize', resize); resize(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
