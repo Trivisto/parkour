@@ -182,7 +182,7 @@ public final class Bot {
 
 		// 2) Where to next? Watch for a moment: blocks can load late or out of order, and we always want the closest.
 		if (current != null && p.onGround() && !jumpedLastTick) {
-			BlockPos closest = findTarget(level, p, noTargetTicks > 40);
+			BlockPos closest = findTarget(level, p, false);
 			noTargetTicks = closest == null ? noTargetTicks + 1 : 0;
 			if (closest == null || !closest.equals(candidate)) {
 				candidate = closest;
@@ -222,7 +222,7 @@ public final class Bot {
 		if (target == null) {
 			waitTicks++;
 			if (current == null) status = "looking for a block to stand on";
-			else if (candidate == null) status = noTargetTicks > 40 ? "searching wider for the next block..." : "waiting for the next block...";
+			else if (candidate == null) status = "waiting for the next block...";
 			else status = "watching " + candidate.toShortString() + " (" + (settleTicks - stableTicks) + " ticks)";
 			// Elite: don't brake while making sure - keep sprinting at the block we're watching if that's safe.
 			if (elite && candidate != null && current != null && p.onGround()) {
@@ -251,16 +251,6 @@ public final class Bot {
 			} else {
 				status = "backing up for a run-up";
 				holdStill(level, p, now, consts, runupPoint);
-				return;
-			}
-		}
-
-		// Big turn on the ground: turn smoothly first (feet stay put), then go.
-		if (p.onGround() && !jumpedLastTick) {
-			float want = yawTo(now, aimPoint());
-			if (Math.abs(Mth.wrapDegrees(want - p.getYRot())) > (elite ? 100 : 30)) {
-				status = "turning";
-				holdStill(level, p, now, consts, runupPoint != null && !runupDone ? runupPoint : new Vec3(now.x, now.y, now.z));
 				return;
 			}
 		}
@@ -295,18 +285,10 @@ public final class Bot {
 			// Next step leaves the block. For lower blocks just walking off can be safer than jumping.
 			if (!next.onGround) {
 				double walkOff = bestAirScore(level, p, next, c, 1);
-				if (walkOff > jumpNow.score + 0.02 && walkOff > 0.3) {
+				if (walkOff > jumpNow.score + 0.02 && walkOff > 0.1) {
 					status = "walk off (drop) score " + fmt(walkOff);
 					return run;
 				}
-			}
-			if (jumpNow.score < 0.25 && edgeRefusals < 3) {
-				// This jump would miss. Don't do it: go back and pick a better starting spot on the block.
-				edgeRefusals++;
-				status = "that jump would miss - finding a better spot";
-				planRunupWide(level, p, now, c);
-				runupDone = false;
-				return new Sim.Input(p.getYRot(), 0, false, false);
 			}
 			status = "jump! (edge) score " + fmt(jumpNow.score);
 			aim = jumpNow.aim;
@@ -316,19 +298,19 @@ public final class Bot {
 		if (target.getY() < current.getY() && jumpNow.score < 0.45) {
 			Sim.Input walk = new Sim.Input(yawTo(now, tc), 1, false, false);
 			double walkOff = walkOffScore(level, p, now, c, walk);
-			if (walkOff > Math.max(jumpNow.score, jumpLater.score) + 0.02 && walkOff > 0.3) {
+			if (walkOff > Math.max(jumpNow.score, jumpLater.score) + 0.02 && walkOff > 0.1) {
 				status = "walking off the edge (drop) score " + fmt(walkOff);
 				return walk;
 			}
 		}
 		// Jump now if it's already a clean landing and waiting doesn't make it clearly better.
-		if (jumpNow.score >= (elite ? 0.32 : 0.38) && (elite || jumpNow.score + 0.04 >= jumpLater.score)) {
+		if (jumpNow.score >= (elite ? 0.42 : 0.38) && (elite || jumpNow.score + 0.04 >= jumpLater.score)) {
 			status = "jump! score " + fmt(jumpNow.score);
 			aim = jumpNow.aim;
 			return jumpNow.first;
 		}
 		// Too close to need a run-up but jumping now isn't good either: fine-tune position first.
-		if (jumpNow.score >= jumpLater.score + 0.08 && jumpNow.score > 0.3) {
+		if (jumpNow.score >= jumpLater.score + 0.08 && jumpNow.score > 0.2) {
 			status = "jump! score " + fmt(jumpNow.score);
 			aim = jumpNow.aim;
 			return jumpNow.first;
@@ -454,88 +436,52 @@ public final class Bot {
 		return -5 - closest;
 	}
 
-	/**
-	 * Landing quality, based on where the CENTER of the player is (that's what servers and parkour plugins check:
-	 * the block right under your feet). 0.6 = dead center, 0.1 = center exactly on the edge, below 0.1 = the
-	 * center hangs over air (the server may think you never landed). Bigger platforms count fully.
-	 */
+	/** How deep the player's feet are inside the target block (0 .. 0.6). Bigger platforms count fully. */
 	private double inside(Sim.State s) {
 		if (targetPlatform.size() > 1) return 0.6;
-		double in = Math.min(Math.min(s.x - target.getX(), target.getX() + 1 - s.x),
-				Math.min(s.z - target.getZ(), target.getZ() + 1 - s.z));
-		return Mth.clamp(in, -0.3, 0.5) + 0.1;
+		AABB b = s.box();
+		double ox = Math.min(b.maxX, target.getX() + 1) - Math.max(b.minX, target.getX());
+		double oz = Math.min(b.maxZ, target.getZ() + 1) - Math.max(b.minZ, target.getZ());
+		return Math.max(0, Math.min(ox, oz));
 	}
 
 	// ------------------------------------------------------------------ waiting for the next block
 
-	/** Stand in the middle of the current block (or at a point) until the next one shows up. Camera turns smoothly. */
+	/** Stand in the middle of the current block (or at a point) until the next one shows up. */
 	private void holdStill(Level level, LocalPlayer p, Sim.State now, Sim.Consts c, Vec3 point) {
-		float yaw = smoothYaw(p, lookYaw(now));
 		if (current == null || !p.onGround()) {
-			apply(p, new Sim.Input(yaw, 0, false, false));
+			apply(p, new Sim.Input(p.getYRot(), 0, false, false));
 			return;
 		}
 		Vec3 mid = point != null ? point : Vec3.atCenterOf(current);
 		if (platform.size() > 1 && point == null) {
-			apply(p, new Sim.Input(yaw, 0, false, false));
+			apply(p, new Sim.Input(p.getYRot(), 0, false, false));
 			return;
 		}
-		// try every W/A/S/D combination for one tick and keep whatever ends up closest (and stays on)
+		// try W / nothing / S toward the middle and keep whatever ends up closest, while staying on
 		double best = 1e9;
-		Sim.Input bestIn = new Sim.Input(yaw, 0, false, false);
-		for (int fwd = -1; fwd <= 1; fwd++) {
-			for (int str = -1; str <= 1; str++) {
-				Sim.State s = now.copy();
-				Sim.Input in = new Sim.Input(yaw, fwd, str, false, false);
-				boolean ok = true;
-				for (int k = 0; k < 5; k++) {
-					Sim.step(s, k == 0 ? in : new Sim.Input(yaw, 0, false, false), level, p, c);
-					if (!supportedBy(level, s, platform)) { ok = false; break; }
-				}
-				double d = Math.hypot(s.x - mid.x, s.z - mid.z) + Math.hypot(s.vx, s.vz) * 3;
-				if (ok && d < best - 1e-9) {
-					best = d;
-					bestIn = in;
-				}
+		Sim.Input bestIn = new Sim.Input(p.getYRot(), 0, false, false);
+		float yaw = yawTo(now, mid);
+		int flip = 1;
+		if (Math.abs(Mth.wrapDegrees(yaw - p.getYRot())) > 90) { yaw += 180; flip = -1; } // back up instead of turning around
+		for (int fwd : new int[]{0, 1, -1}) {
+			Sim.State s = now.copy();
+			Sim.Input in = new Sim.Input(yaw, fwd * flip, false, false);
+			boolean ok = true;
+			for (int k = 0; k < 5; k++) {
+				Sim.step(s, k == 0 ? in : new Sim.Input(yaw, 0, false, false), level, p, c);
+				if (!supportedBy(level, s, platform)) { ok = false; break; }
+			}
+			double d = Math.hypot(s.x - mid.x, s.z - mid.z) + Math.hypot(s.vx, s.vz) * 3;
+			if (ok && d < best) {
+				best = d;
+				bestIn = in;
 			}
 		}
 		if (Math.hypot(now.x - mid.x, now.z - mid.z) < (point != null ? 0.05 : 0.12) && Math.hypot(now.vx, now.vz) < 0.02) {
-			bestIn = new Sim.Input(yaw, 0, false, false);
+			bestIn = new Sim.Input(p.getYRot(), 0, false, false);
 		}
 		apply(p, bestIn);
-	}
-
-	/** Where the camera should face while standing: the next block, else the way we're going. */
-	private float lookYaw(Sim.State now) {
-		if (target != null) return yawTo(now, aimPoint());
-		if (candidate != null) return yawTo(now, Vec3.atCenterOf(candidate));
-		if (travelDir != null) return (float) (Mth.atan2(travelDir.z, travelDir.x) * (180.0 / Math.PI)) - 90f;
-		return mc.player.getYRot();
-	}
-
-	/** Ease the camera toward a yaw instead of snapping. */
-	private float smoothYaw(LocalPlayer p, float want) {
-		float cur = p.getYRot();
-		float diff = Mth.wrapDegrees(want - cur);
-		float max = elite ? 30f : 16f;
-		if (Math.abs(diff) < 0.5f) return cur + diff;
-		return cur + Mth.clamp(diff * 0.35f, -max, max);
-	}
-
-	/** A wider search for a starting spot: try points all around the block's edge. */
-	private void planRunupWide(Level level, LocalPlayer p, Sim.State now, Sim.Consts c) {
-		Vec3 mid = Vec3.atCenterOf(current);
-		double bestScore = -1e9;
-		Vec3 bestPt = null;
-		for (int i = 0; i < 9; i++) {
-			double ox = i == 8 ? 0 : 0.6 * Math.cos(i * Math.PI / 4), oz = i == 8 ? 0 : 0.6 * Math.sin(i * Math.PI / 4);
-			Sim.State t = now.copy();
-			t.x = mid.x + ox; t.z = mid.z + oz; t.vx = 0; t.vz = 0; t.onGround = true;
-			if (!supportedBy(level, t, platform)) continue;
-			double sc = bestRunScore(level, p, t, c);
-			if (sc > bestScore) { bestScore = sc; bestPt = new Vec3(t.x, now.y, t.z); }
-		}
-		runupPoint = bestPt;
 	}
 
 	/**
@@ -574,7 +520,7 @@ public final class Bot {
 	// ------------------------------------------------------------------ finding blocks
 
 	private BlockPos findTarget(Level level, LocalPlayer p, boolean wide) {
-		int R = wide ? 8 : 6, R2 = wide ? 64 : 42, minDy = wide ? -20 : -8;
+		int R = 6, R2 = 40, minDy = -8;
 		Vec3 from = Vec3.atCenterOf(current);
 		Vec3 dir = travelDir;
 		if (dir == null) {
