@@ -10,7 +10,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.List;
 
 /**
  * A copy of vanilla's player movement (LocalPlayer.aiStep -> LivingEntity.aiStep -> travelInAir -> Entity.move),
@@ -47,9 +46,11 @@ public final class Sim {
 		double jumpPower;
 		double gravity;
 		boolean slowFalling;
+		boolean canSprint;  // vanilla refuses to sprint at 6 food or less (3 drumsticks)
 
 		public static Consts of(LocalPlayer p) {
 			Consts c = new Consts();
+			c.canSprint = p.getFoodData().getFoodLevel() > 6 || p.getAbilities().mayfly;
 			double speed = p.getAttributeValue(Attributes.MOVEMENT_SPEED);
 			c.walkSpeed = p.isSprinting() ? speed / 1.3 : speed;
 			float boost = p.hasEffect(MobEffects.JUMP_BOOST) ? 0.1f * (p.getEffect(MobEffects.JUMP_BOOST).getAmplifier() + 1) : 0f;
@@ -77,7 +78,7 @@ public final class Sim {
 		if (Math.abs(s.vz) < 0.003) s.vz = 0;
 
 		// LocalPlayer sprint logic: needs forward input
-		s.sprinting = in.sprint() && in.forward() > 0;
+		s.sprinting = in.sprint() && in.forward() > 0 && c.canSprint;
 		// LocalPlayer.modifyInput: scale by 0.98, then keep diagonal input inside the unit square
 		float ix = in.strafe() * 0.98f, iz = in.forward() * 0.98f;
 		float len = Mth.sqrt(ix * ix + iz * iz);
@@ -118,9 +119,10 @@ public final class Sim {
 			s.vz += vz * cos + vx * sin;
 		}
 
-		// Entity.move with real block collisions
+		// Entity.move: run the game's own collision code (block collisions AND step-up, which can cancel
+		// a jump under an overhang) on our pretend position, then put the player back exactly as it was
 		Vec3 want = new Vec3(s.vx, s.vy, s.vz);
-		Vec3 got = Entity.collideBoundingBox(player, want, s.box(), level, List.of());
+		Vec3 got = collide(player, want, s);
 		s.x += got.x; s.y += got.y; s.z += got.z;
 		boolean hitX = !Mth.equal(want.x, got.x), hitZ = !Mth.equal(want.z, got.z);
 		boolean hitY = want.y != got.y;
@@ -134,6 +136,19 @@ public final class Sim {
 		s.vy = (s.vy - g) * 0.98f;
 		s.vx *= drag;
 		s.vz *= drag;
+	}
+
+	private static Vec3 collide(Entity player, Vec3 want, State s) {
+		AABB box = player.getBoundingBox();
+		boolean ground = player.onGround;
+		try {
+			player.setBoundingBox(s.box());
+			player.onGround = s.onGround;
+			return player.collide(want);
+		} finally {
+			player.setBoundingBox(box);
+			player.onGround = ground;
+		}
 	}
 
 	private static float frictionBelow(Level level, State s) {

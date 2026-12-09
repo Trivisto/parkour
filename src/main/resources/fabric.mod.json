@@ -11,6 +11,7 @@
     "issues": "https://github.com/Trivisto/parkour/issues"
   },
   "license": "MIT",
+  "accessWidener": "parkourbot.accesswidener",
   "environment": "client",
   "entrypoints": {
     "client": ["dev.parkourbot.ParkourBot"]

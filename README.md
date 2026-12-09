@@ -14,6 +14,8 @@ The bot doesn't guess. It has an exact copy of vanilla player physics (input han
 - **Steers mid-air.** It holds or releases W and S in the air, and steers around overhangs, to land in the middle.
 - **Drops.** It walks off edges onto lower blocks when that lands better than jumping.
 - **Smooth camera.** The camera blends on every rendered frame, not just once per tick. To re-center itself it backs up instead of spinning around.
+- **Eats by itself.** When food drops to 14/20 it stops on a block, eats the best safe food from the hotbar, offhand or inventory, then carries on. Without that, at 6 food Minecraft stops you sprinting and long jumps miss.
+- **Never jumps to its death.** If the simulation says a jump off the edge would fall, it brakes and re-plans instead.
 - **Safe stop.** Pressing J mid-jump finishes the jump, lands and brakes before letting go. Press J twice to stop instantly.
 
 ## Install

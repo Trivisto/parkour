@@ -26,6 +26,7 @@ import java.util.Set;
 public final class Bot {
 	public boolean enabled;
 	public boolean debug;
+	public String lastPredict = "";
 
 	private final Minecraft mc = Minecraft.getInstance();
 
@@ -58,6 +59,8 @@ public final class Bot {
 			new Vec3(0.25, 0, 0.25), new Vec3(0.25, 0, -0.25), new Vec3(-0.25, 0, 0.25), new Vec3(-0.25, 0, -0.25)};
 	private Vec3 runupPoint;             // where to stand first for a long jump (far side of the block)
 	private boolean runupDone;
+	private final AutoEat eat = new AutoEat();
+	private BlockPos refusedOn;          // block where we last refused a jump that would fall
 
 	// ------------------------------------------------------------------ public control
 
@@ -147,7 +150,10 @@ public final class Bot {
 
 		// Forget blocks that are gone, so a new block appearing in an old spot counts as new.
 		if ((p.tickCount & 7) == 0) {
-			visited.removeIf(b -> !platform.contains(b) && level.hasChunkAt(b) && !standable(level, b));
+			double px = p.getX(), pz = p.getZ();
+			visited.removeIf(b -> !platform.contains(b)
+					&& ((b.getX() - px) * (b.getX() - px) + (b.getZ() - pz) * (b.getZ() - pz) > 128 * 128
+					|| (level.hasChunkAt(b) && !standable(level, b))));
 		}
 
 		// 1) What are we standing on?
@@ -179,6 +185,29 @@ public final class Bot {
 				}
 			}
 		}
+
+		// Hungry? Stop on the block and eat (at 6 food or less Minecraft won't sprint, and long jumps need it).
+		if (p.onGround() && !jumpedLastTick && current != null && !stopping && eat.wantsToEat(p)) {
+			target = null;
+			candidate = null;
+			stableTicks = 0;
+			runupPoint = null;
+			runupDone = false;
+			if (eat.active() || Math.hypot(now.vx, now.vz) < 0.12) {
+				if (eat.tick(p)) {
+					status = "eating (food " + p.getFoodData().getFoodLevel() + "/20)";
+					holdStill(level, p, now, consts, null);
+					return;
+				}
+			} else {
+				status = "stopping to eat";
+				holdStill(level, p, now, consts, null);
+				return;
+			}
+		} else if (eat.active()) {
+			eat.stop(p);
+		}
+		eat.warnIfStarving(p);
 
 		// 2) Where to next? Watch for a moment: blocks can load late or out of order, and we always want the closest.
 		if (current != null && p.onGround() && !jumpedLastTick) {
@@ -258,6 +287,12 @@ public final class Bot {
 		// 3) Plan this tick
 		Sim.Input in = p.onGround() && !jumpedLastTick ? planGround(level, p, now, consts) : planAir(level, p, now, consts);
 		apply(p, in);
+		if (debug) {
+			Sim.State pr = now.copy();
+			Sim.step(pr, in, level, p, consts);
+			lastPredict = String.format("now=%.3f,%.3f,%.3f g=%s pred=%.2f,%.2f,%.2f v=%.3f,%.3f,%.3f g=%s in[f=%d s=%s j=%s yaw=%.1f]",
+					now.x, now.y, now.z, now.onGround, pr.x, pr.y, pr.z, pr.vx, pr.vy, pr.vz, pr.onGround, in.forward(), in.sprint(), in.jump(), in.yaw());
+		}
 		jumpedLastTick = in.jump();
 		if (in.jump()) jumps++;
 	}
@@ -288,6 +323,28 @@ public final class Bot {
 				if (walkOff > jumpNow.score + 0.02 && walkOff > 0.1) {
 					status = "walk off (drop) score " + fmt(walkOff);
 					return run;
+				}
+			}
+			if (jumpNow.score <= -4.9) {
+				// it would fall: brake and stay on the block instead (re-plans, with a run-up if that helps)
+				float yaw = yawTo(now, tc);
+				Sim.State b = now.copy();
+				boolean stays = true;
+				for (int k = 0; k < 8 && stays; k++) {
+					Sim.step(b, new Sim.Input(yaw, k == 0 ? -1 : 0, false, false), level, p, c);
+					stays = b.onGround && supportedBy(level, b, platform);
+				}
+				if (stays) {
+					if (!current.equals(refusedOn)) {
+						refusedOn = current;
+						ParkourBot.say("§eSkipped a jump that would miss§r" + (c.canSprint ? "" : " (too hungry to sprint)") + ", trying again.");
+					}
+					status = "won't jump: it would miss";
+					target = null;
+					stableTicks = 0;
+					runupPoint = null;
+					runupDone = false;
+					return new Sim.Input(yaw, -1, false, false);
 				}
 			}
 			status = "jump! (edge) score " + fmt(jumpNow.score);
@@ -665,7 +722,8 @@ public final class Bot {
 		o.keyShift.setDown(false);
 		o.keyJump.setDown(in.jump());
 		o.keySprint.setDown(in.sprint());
-		p.setSprinting(in.sprint() && in.forward() > 0);
+		boolean canSprint = p.getFoodData().getFoodLevel() > 6 || p.getAbilities().mayfly;
+		p.setSprinting(in.sprint() && in.forward() > 0 && canSprint);
 	}
 
 	/**
@@ -690,7 +748,9 @@ public final class Bot {
 		o.keyRight.setDown(false);
 		o.keyJump.setDown(false);
 		o.keySprint.setDown(false);
+		o.keyUse.setDown(false);
 		if (mc.player != null) mc.player.setSprinting(false);
+		eat.stop(mc.player);
 	}
 
 	private static String fmt(double d) {

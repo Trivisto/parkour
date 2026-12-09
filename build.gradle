@@ -2,6 +2,10 @@ plugins {
 	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
 }
 
+loom {
+	accessWidenerPath = file("src/main/resources/parkourbot.accesswidener")
+}
+
 base {
 	archivesName = "parkour-bot"
 }

@@ -153,7 +153,7 @@
   <h2>Built to never fall.</h2>
   <p class="sub">Every change goes through an automated in-game test that builds sky courses, with jumps up, down and diagonal, and blocks that spawn late or out of order. It checks that the bot gets through without falling.</p>
   <div class="stats">
-    <div class="stat"><b class="c-s">2,000+</b><small>blocks jumped in a row by a player</small></div>
+    <div class="stat"><b class="c-s">4,000+</b><small>blocks jumped in a row by a player</small></div>
     <div class="stat"><b class="c-l">1:1</b><small>copy of vanilla movement physics</small></div>
     <div class="stat"><b class="c-g">20×/s</b><small>re-plans every single tick</small></div>
     <div class="stat"><b style="color:var(--rose)">−8 → +1</b><small>blocks of height it handles</small></div>
@@ -170,6 +170,8 @@
     <div class="card"><div class="icon" style="background:#2c1530">🛫</div><h3>Run-ups &amp; air steering</h3><p>Backs up to the far edge for long jumps from a standstill, and steers in the air to land dead center, even around overhangs.</p></div>
     <div class="card"><div class="icon" style="background:#0f2a26">🎥</div><h3>Smooth camera</h3><p>The camera blends smoothly on every frame, not just 20 times a second. To re-center, it backs up instead of spinning around.</p></div>
     <div class="card"><div class="icon" style="background:#301418">🛑</div><h3>Safe stop</h3><p>Press <kbd>J</kbd> mid-jump and it finishes the jump, lands and brakes before handing control back. Press twice to stop instantly.</p></div>
+    <div class="card"><div class="icon" style="background:#2a2410">🍞</div><h3>Eats by itself</h3><p>At 14/20 food it stops on a block, eats the best safe food from your hotbar, offhand or inventory, then keeps jumping. Never rotten flesh, never your golden apples.</p></div>
+    <div class="card"><div class="icon" style="background:#13262e">🛟</div><h3>Never jumps to its death</h3><p>If the simulation says a jump would fall short, it brakes on the edge and re-plans instead of going for it.</p></div>
   </div>
 </section>
 
