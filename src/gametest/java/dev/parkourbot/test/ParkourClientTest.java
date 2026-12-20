@@ -19,6 +19,8 @@ public class ParkourClientTest implements FabricClientGameTest {
 	private static final Block[] COLORS = {Blocks.RED_WOOL, Blocks.YELLOW_WOOL, Blocks.LIME_WOOL, Blocks.NETHER_BRICKS,
 			Blocks.STONE, Blocks.OAK_PLANKS, Blocks.QUARTZ_BLOCK, Blocks.BLUE_CONCRETE};
 	private final List<String> report = new ArrayList<>();
+	/** Warp commands the bot sent (the test stands in for the server's /warp). */
+	private final java.util.concurrent.atomic.AtomicInteger warpCalls = new java.util.concurrent.atomic.AtomicInteger();
 	private BlockPos origin;
 	private int courseNo;
 
@@ -33,6 +35,28 @@ public class ParkourClientTest implements FabricClientGameTest {
 			server.runCommand("gamerule fall_damage false");
 			server.runCommand("time set 6000");
 			origin = ctx.computeOnClient(mc -> mc.player.blockPosition()).atY(200);
+			// PK_MODE=elite / turbo runs every course in that mode (default: the normal 1 s wait)
+			final String mode = System.getenv("PK_MODE") == null ? "normal" : System.getenv("PK_MODE");
+			ctx.runOnClient(mc -> {
+				ParkourBot.BOT.elite = !mode.equals("normal");
+				ParkourBot.BOT.turbo = mode.equals("turbo");
+				ParkourBot.BOT.settleTicks = mode.equals("normal") ? 20 : 6;
+			});
+			report.add("mode: " + mode);
+			// auto-warp stays ON for every course: a regular course must never warp
+			ctx.runOnClient(mc -> {
+				ParkourBot.BOT.warp.on = true;
+				ParkourBot.BOT.warp.sender = cmd -> warpCalls.incrementAndGet();
+			});
+			if (System.getenv("PK_WARP") != null) {
+				rewardTest(ctx, server);
+				messageTest(ctx, server, true);
+				messageTest(ctx, server, false);
+				warpTest(ctx, server);
+				System.out.println("[PK-TEST] ==================== PARKOUR TEST REPORT ====================");
+				for (String r : report) System.out.println("[PK-TEST] " + r);
+				return;
+			}
 
 			List<int[]> classic = List.of(
 					new int[]{2, 0, 0}, new int[]{3, 0, 0}, new int[]{4, 0, 0}, new int[]{3, 1, 0}, new int[]{3, 0, 1},
@@ -42,12 +66,22 @@ public class ParkourClientTest implements FabricClientGameTest {
 					new int[]{1, 1, 1}, new int[]{2, 0, 1}, new int[]{0, -3, 3}, new int[]{4, -1, 2}, new int[]{3, 0, 0});
 
 			if (System.getenv("PK_ENDLESS") != null) {
+				ctx.runOnClient(mc -> { ParkourBot.BOT.rewardEvery = 0; ParkourBot.BOT.rewardCap = 0; });   // no money messages here
 				server.runCommand("effect clear @a saturation");
 				server.runCommand("effect give @a hunger infinite 1 true");
 				server.runCommand("item replace entity @a hotbar.0 with stone 64");
 				server.runCommand("item replace entity @a inventory.5 with bread 64");
 				ctx.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(0));
 				endless(ctx, server, Integer.parseInt(System.getenv("PK_ENDLESS")), 7);
+				System.out.println("[PK-TEST] ==================== PARKOUR TEST REPORT ====================");
+				for (String r : report) System.out.println("[PK-TEST] " + r);
+				return;
+			}
+			if (System.getenv("PK_AHEAD") != null) {
+				// like the real server: K blocks visible ahead, random layout (the next block isn't always the closest)
+				ctx.runOnClient(mc -> { ParkourBot.BOT.rewardEvery = 0; ParkourBot.BOT.rewardCap = 0; });
+				String[] a = System.getenv("PK_AHEAD").split(",");
+				ahead(ctx, server, Integer.parseInt(a[0]), Integer.parseInt(a[1]), 11);
 				System.out.println("[PK-TEST] ==================== PARKOUR TEST REPORT ====================");
 				for (String r : report) System.out.println("[PK-TEST] " + r);
 				return;
@@ -71,6 +105,10 @@ public class ParkourClientTest implements FabricClientGameTest {
 				for (String r : report) System.out.println("[PK-TEST] " + r);
 				return;
 			}
+			rewardTest(ctx, server);
+			messageTest(ctx, server, true);
+			messageTest(ctx, server, false);
+			warpTest(ctx, server);
 			run(ctx, server, "classic, all blocks there", classic, false, 0);
 			run(ctx, server, "classic, next block loads late", classic, true, 1);
 			for (int seed = 1; seed <= 3; seed++) {
@@ -134,6 +172,8 @@ public class ParkourClientTest implements FabricClientGameTest {
 			if (pos.y < Math.min(cur.getY(), next.getY()) - 3) {
 				String st = ctx.computeOnClient(mc -> ParkourBot.BOT.status());
 				fail = "FELL going " + cur.toShortString() + " -> " + next.toShortString() + ", status: " + st;
+				final String why = fail;
+				ctx.runOnClient(mc -> ParkourBot.BOT.saveBlackbox("test: " + why));
 				break;
 			}
 			if (t - spawnAt > 20 * 30) { fail = "stuck 30 s at " + cur.toShortString() + ", status: " + ctx.computeOnClient(mc -> ParkourBot.BOT.status()); break; }
@@ -156,6 +196,303 @@ public class ParkourClientTest implements FabricClientGameTest {
 		report.add(String.format("ENDLESS: %s %d/%d blocks in %.1f game-min (%.1f real min), lowest food %d, bread eaten %d, stone %d/64%s",
 				made >= goal ? "PASS" : "FAIL", made, goal, t / 1200.0, (System.currentTimeMillis() - t0) / 60000.0, minFood, 64 - bread, stone,
 				fail != null ? " - " + fail : ""));
+	}
+
+	/**
+	 * Auto-warp: a sky course that ends on land. The bot must notice it's off the parkour, "warp" (the test
+	 * teleports it to a lobby), walk around a wall, a lava pool and over a step to the gold pressure plate (not
+	 * the stone one next to the warp spot), get sent to the start by the plate, and do the course again.
+	 */
+	private void warpTest(ClientGameTestContext ctx, TestServerContext server) {
+		BlockPos L = origin.offset(400, -20, 0);                 // lobby floor centre
+		BlockPos plate = L.offset(8, 1, 8);
+		BlockPos decoy = L.offset(1, 1, -4);
+		Vec3 warpSpot = new Vec3(L.getX() + 0.5, L.getY() + 1, L.getZ() - 5 + 0.5);
+		BlockPos S = origin.offset(400, 0, 40);                  // course start (sky)
+		int[][] jumps = {{2, 0, 0}, {3, 0, 0}, {3, 1, 0}, {2, 0, 1}, {3, -1, 0}, {4, 0, 0}, {2, 0, 0}, {3, 0, 0}};
+		List<BlockPos> course = new ArrayList<>();
+		course.add(S);
+		BlockPos at = S;
+		for (int[] j : jumps) { at = at.offset(j[0], j[1], j[2]); course.add(at); }
+		final BlockPos landStart = at.offset(3, 0, 0);
+		final int landY = landStart.getY();
+		server.runOnServer(srv -> {
+			var lv = srv.overworld();
+			var stone = Blocks.STONE.defaultBlockState();
+			for (int x = -10; x <= 10; x++) for (int z = -10; z <= 10; z++) lv.setBlockAndUpdate(L.offset(x, 0, z), stone);
+			for (int x = -10; x <= 6; x++) for (int y = 1; y <= 2; y++) lv.setBlockAndUpdate(L.offset(x, y, 3), stone);   // wall
+			for (int x = 7; x <= 10; x++) lv.setBlockAndUpdate(L.offset(x, 1, 3), stone);                                 // step over the gap
+			for (int x = 2; x <= 5; x++) for (int z = -2; z <= 0; z++) lv.setBlockAndUpdate(L.offset(x, 0, z), Blocks.LAVA.defaultBlockState());
+			lv.setBlockAndUpdate(plate, Blocks.LIGHT_WEIGHTED_PRESSURE_PLATE.defaultBlockState());
+			lv.setBlockAndUpdate(decoy, Blocks.STONE_PRESSURE_PLATE.defaultBlockState());
+			for (int i = 0; i < course.size(); i++) lv.setBlockAndUpdate(course.get(i), COLORS[i % COLORS.length].defaultBlockState());
+			for (int x = 0; x <= 9; x++) for (int z = -4; z <= 4; z++) lv.setBlockAndUpdate(landStart.offset(x, 0, z), Blocks.GRASS_BLOCK.defaultBlockState());
+			lv.setBlockAndUpdate(landStart.offset(4, 1, 0), Blocks.DIRT.defaultBlockState());     // bumps on the land
+			lv.setBlockAndUpdate(landStart.offset(6, 1, 2), Blocks.DIRT.defaultBlockState());
+		});
+		ctx.runOnClient(mc -> ParkourBot.BOT.setEnabled(false));
+		server.runCommand(String.format("tp @a %.1f %d %.1f -90 20", S.getX() + 0.5, S.getY() + 1, S.getZ() + 0.5));
+		ctx.waitTicks(20);
+		int warps0 = warpCalls.get();
+		ctx.runOnClient(mc -> ParkourBot.BOT.setEnabled(true));
+		System.out.println("[PK-WARP] lobby " + L + " plate " + plate + " decoy " + decoy);
+		int laps = 0, plates = 0, handled = warps0, lastTp = -100, t;
+		boolean lapOpen = true;
+		int readdAt = -1;                                     // lap 2: the first block shows up 2 s late
+		String fail = null;
+		for (t = 0; t < 20 * 150; t++) {
+			ctx.waitTick();
+			if (warpCalls.get() > handled) {                    // the bot asked to warp
+				handled = warpCalls.get();
+				server.runCommand(String.format("tp @a %.1f %.1f %.1f 0 20", warpSpot.x, warpSpot.y, warpSpot.z));
+			}
+			Vec3 pos = ctx.computeOnClient(mc -> mc.player.position());
+			boolean ground = ctx.computeOnClient(mc -> mc.player.onGround());
+			if (pos.y < L.getY() - 5) { fail = "FELL at " + String.format("%.1f %.1f %.1f", pos.x, pos.y, pos.z); break; }
+			if (lavaTouched(ctx)) { fail = "walked into lava"; break; }
+			BlockPos feet = BlockPos.containing(pos.x, pos.y + 0.01, pos.z);
+			if (ground && feet.equals(decoy)) { fail = "went to the stone plate at " + pos; break; }
+			if (ground && feet.equals(plate) && t - lastTp > 20) {   // the "server" starts the course
+				plates++;
+				lastTp = t;
+				lapOpen = true;
+				server.runCommand(String.format("tp @a %.1f %d %.1f -90 20", S.getX() + 0.5, S.getY() + 1, S.getZ() + 0.5));
+				if (plates == 1) {
+					// nothing clear in reach for 2 s (the first two blocks are missing): it must stand still
+					server.runOnServer(srv -> {
+						srv.overworld().setBlockAndUpdate(course.get(1), Blocks.AIR.defaultBlockState());
+						srv.overworld().setBlockAndUpdate(course.get(2), Blocks.AIR.defaultBlockState());
+					});
+					readdAt = t + 40;
+				}
+			}
+			if (readdAt > 0 && t > lastTp + 5 && t < readdAt
+					&& (Math.hypot(pos.x - (S.getX() + 0.5), pos.z - (S.getZ() + 0.5)) > 0.75 || Math.abs(pos.y - (S.getY() + 1)) > 0.3)) {
+				fail = "left the start before a clear parkour block was there";
+				break;
+			}
+			if (t == readdAt) {
+				server.runOnServer(srv -> {
+					srv.overworld().setBlockAndUpdate(course.get(1), COLORS[1].defaultBlockState());
+					srv.overworld().setBlockAndUpdate(course.get(2), COLORS[2].defaultBlockState());
+				});
+				readdAt = -1;
+			}
+			if (ground && lapOpen && Math.abs(pos.y - (landY + 1)) < 0.01 && pos.x > landStart.getX() - 0.3 && pos.x < landStart.getX() + 10.3) {
+				laps++;
+				lapOpen = false;
+			}
+			if (laps >= 3) break;
+			if (!ctx.computeOnClient(mc -> ParkourBot.BOT.enabled)) { fail = "bot turned itself off"; break; }
+		}
+		String st = ctx.computeOnClient(mc -> ParkourBot.BOT.status());
+		ctx.runOnClient(mc -> ParkourBot.BOT.setEnabled(false));
+		int warps = warpCalls.get() - warps0;
+		boolean pass = fail == null && laps >= 3 && plates >= 2;
+		report.add(String.format("AUTO-WARP: %s %d laps, %d warps, %d plate presses in %.1fs%s", pass ? "PASS" : "FAIL", laps, warps, plates, t / 20.0,
+				fail != null ? " - " + fail + ", status: " + st : (pass ? "" : " - timed out, status: " + st)));
+		System.out.println("[PK-TEST] " + report.get(report.size() - 1));
+		server.runOnServer(srv -> {
+			var lv = srv.overworld();
+			for (int x = -10; x <= 10; x++) for (int z = -10; z <= 10; z++) for (int y = 0; y <= 2; y++) lv.setBlockAndUpdate(L.offset(x, y, z), Blocks.AIR.defaultBlockState());
+			for (BlockPos b : course) lv.setBlockAndUpdate(b, Blocks.AIR.defaultBlockState());
+			for (int x = 0; x <= 9; x++) for (int z = -4; z <= 4; z++) for (int y = 0; y <= 1; y++) lv.setBlockAndUpdate(landStart.offset(x, y, z), Blocks.AIR.defaultBlockState());
+		});
+		ctx.waitTicks(5);
+	}
+
+	/**
+	 * The server pays "You receive +$5000" every few blocks. Set to warp after 8 blocks without pay: the "server"
+	 * pays at blocks 5 and 10 and then stops, so the bot must warp exactly when it lands on block 18.
+	 */
+	private void rewardTest(ClientGameTestContext ctx, TestServerContext server) {
+		BlockPos S = origin.offset(-300, 0, 0);
+		List<BlockPos> blocks = new ArrayList<>();
+		for (int i = 0; i <= 24; i++) blocks.add(S.offset(3 * i, 0, 0));
+		server.runOnServer(srv -> { for (int i = 0; i < blocks.size(); i++) srv.overworld().setBlockAndUpdate(blocks.get(i), COLORS[i % COLORS.length].defaultBlockState()); });
+		ctx.runOnClient(mc -> ParkourBot.BOT.setEnabled(false));
+		server.runCommand(String.format("tp @a %.1f %d %.1f -90 20", S.getX() + 0.5, S.getY() + 1, S.getZ() + 0.5));
+		ctx.waitTicks(20);
+		ctx.runOnClient(mc -> { ParkourBot.BOT.rewardEvery = 8; ParkourBot.BOT.setEnabled(true); });
+		int w0 = warpCalls.get(), reached = 0, warpedAt = -1, t;
+		String fail = null;
+		for (t = 0; t < 20 * 60; t++) {
+			ctx.waitTick();
+			Vec3 pos = ctx.computeOnClient(mc -> mc.player.position());
+			boolean ground = ctx.computeOnClient(mc -> mc.player.onGround());
+			if (pos.y < S.getY() - 3) { fail = "FELL after block " + reached; break; }
+			if (ground) {
+				for (int i = reached + 1; i < blocks.size(); i++) {
+					BlockPos b = blocks.get(i);
+					if (Math.abs(pos.y - (b.getY() + 1)) < 0.01 && Math.abs(pos.x - (b.getX() + 0.5)) < 0.8 && Math.abs(pos.z - (b.getZ() + 0.5)) < 0.8) {
+						reached = i;
+						if (i == 5 || i == 10) server.runCommand("tellraw @a \"You've reached " + i + " blocks. You receive +$5000 to your account\"");
+						break;
+					}
+				}
+			}
+			if (warpCalls.get() > w0) { warpedAt = reached; break; }
+		}
+		ctx.runOnClient(mc -> { ParkourBot.BOT.setEnabled(false); ParkourBot.BOT.rewardEvery = 100; });
+		boolean pass = fail == null && warpedAt == 18;
+		report.add(String.format("REWARD CHECK: %s warped at block %d (expected 18)%s", pass ? "PASS" : "FAIL", warpedAt, fail != null ? " - " + fail : ""));
+		System.out.println("[PK-TEST] " + report.get(report.size() - 1));
+		server.runOnServer(srv -> { for (BlockPos b : blocks) srv.overworld().setBlockAndUpdate(b, Blocks.AIR.defaultBlockState()); });
+		ctx.waitTicks(5);
+	}
+
+	/**
+	 * cap = true: the cap is 10 blocks; the "server" pays at 5 and 10, so the bot must warp right after the
+	 * block-10 message. cap = false: the "server" says "You lost" at block 3: warp at once, black box saved.
+	 */
+	private void messageTest(ClientGameTestContext ctx, TestServerContext server, boolean cap) {
+		BlockPos S = origin.offset(-300, 0, cap ? 60 : 120);
+		List<BlockPos> blocks = new ArrayList<>();
+		for (int i = 0; i <= 16; i++) blocks.add(S.offset(3 * i, 0, 0));
+		server.runOnServer(srv -> { for (int i = 0; i < blocks.size(); i++) srv.overworld().setBlockAndUpdate(blocks.get(i), COLORS[i % COLORS.length].defaultBlockState()); });
+		ctx.runOnClient(mc -> ParkourBot.BOT.setEnabled(false));
+		server.runCommand(String.format("tp @a %.1f %d %.1f -90 20", S.getX() + 0.5, S.getY() + 1, S.getZ() + 0.5));
+		ctx.waitTicks(20);
+		java.nio.file.Path box = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("parkourbot-blackbox");
+		long boxesBefore = countFiles(box);
+		ctx.runOnClient(mc -> { ParkourBot.BOT.rewardCap = cap ? 10 : 2000; ParkourBot.BOT.setEnabled(true); });
+		int w0 = warpCalls.get(), reached = 0, sentAt = -1, warpTick = -1, t;
+		String fail = null;
+		for (t = 0; t < 20 * 40; t++) {
+			ctx.waitTick();
+			Vec3 pos = ctx.computeOnClient(mc -> mc.player.position());
+			boolean ground = ctx.computeOnClient(mc -> mc.player.onGround());
+			if (pos.y < S.getY() - 3) { fail = "FELL after block " + reached; break; }
+			if (ground) {
+				for (int i = reached + 1; i < blocks.size(); i++) {
+					BlockPos b = blocks.get(i);
+					if (Math.abs(pos.y - (b.getY() + 1)) < 0.01 && Math.abs(pos.x - (b.getX() + 0.5)) < 0.8 && Math.abs(pos.z - (b.getZ() + 0.5)) < 0.8) {
+						reached = i;
+						if (cap && (i == 5 || i == 10)) {
+							server.runCommand("tellraw @a \"You've reached " + i + " blocks. You receive +$" + i + "000 to your account\"");
+							if (i == 10) sentAt = t;
+						}
+						if (!cap && i == 3) {
+							server.runCommand("tellraw @a \"You lost with a score of 3 blocks. (Your record: 2486)\"");
+							sentAt = t;
+						}
+						break;
+					}
+				}
+			}
+			if (warpCalls.get() > w0) { warpTick = t; break; }
+		}
+		ctx.runOnClient(mc -> { ParkourBot.BOT.setEnabled(false); ParkourBot.BOT.rewardCap = 2000; });
+		long boxesAfter = countFiles(box);
+		String name = cap ? "CAP 10" : "YOU LOST";
+		boolean pass = fail == null && sentAt >= 0 && warpTick >= sentAt && warpTick - sentAt <= 5 && (cap || boxesAfter > boxesBefore);
+		report.add(String.format("%s: %s message at tick %d, warp at tick %d%s%s", name, pass ? "PASS" : "FAIL", sentAt, warpTick,
+				cap ? "" : ", black box files " + boxesBefore + " -> " + boxesAfter, fail != null ? " - " + fail : ""));
+		System.out.println("[PK-TEST] " + report.get(report.size() - 1));
+		server.runOnServer(srv -> { for (BlockPos b : blocks) srv.overworld().setBlockAndUpdate(b, Blocks.AIR.defaultBlockState()); });
+		ctx.waitTicks(5);
+	}
+
+	private static long countFiles(java.nio.file.Path dir) {
+		try (var f = java.nio.file.Files.list(dir)) { return f.count(); } catch (Exception e) { return 0; }
+	}
+
+	private static boolean lavaTouched(ClientGameTestContext ctx) {
+		return ctx.computeOnClient(mc -> mc.player.isInLava() || mc.player.isOnFire());
+	}
+
+	/**
+	 * Infinite-parkour server copy: k blocks are always placed ahead; landing on the next one adds a new block at
+	 * the end and removes the one behind. Layout is random like a real generator: the next block is NOT always the
+	 * closest one. Landing on any block but the next one counts as a skip (the server would end the run).
+	 */
+	private void ahead(ClientGameTestContext ctx, TestServerContext server, int goal, int k, long seed) {
+		Random r = new Random(seed);
+		java.util.ArrayDeque<BlockPos> line = new java.util.ArrayDeque<>();   // current block first, then the ones ahead
+		BlockPos start = origin.offset(-600, 0, -600);
+		line.add(start);
+		int[] heading = {0};
+		java.util.function.Supplier<BlockPos> gen = () -> {
+			BlockPos last = line.peekLast();
+			for (int tries = 0; tries < 200; tries++) {
+				if (r.nextInt(5) == 0) heading[0] = (heading[0] + (r.nextBoolean() ? 1 : 3)) % 4;
+				int dy = new int[]{-2, -1, 0, 0, 0, 1}[r.nextInt(6)];
+				if (last.getY() < origin.getY() - 25) dy = Math.max(dy, 0);
+				if (last.getY() > origin.getY() + 25) dy = Math.min(dy, 0);
+				int maxF = dy == 1 ? 3 : 4;
+				int f = 2 + r.nextInt(maxF - 1), side = r.nextInt(5) - 2;
+				if (Math.hypot(f, side) > maxF + 0.3) continue;
+				int h = heading[0];
+				int dx = h == 0 ? f : h == 2 ? -f : side, dz = h == 1 ? f : h == 3 ? -f : side;
+				BlockPos c = last.offset(dx, dy, dz);
+				boolean ok = true;
+				for (BlockPos o : line) {
+					// no touching or stacking: keep 2 apart across, and never within 3 above/below another block's column
+					int ax = Math.abs(o.getX() - c.getX()), az = Math.abs(o.getZ() - c.getZ()), ay = Math.abs(o.getY() - c.getY());
+					if (ax <= 1 && az <= 1 && ay <= 3) { ok = false; break; }
+				}
+				if (ok) return c;
+			}
+			return null;
+		};
+		for (int i = 0; i < k; i++) line.add(gen.get());
+		server.runOnServer(srv -> { int i = 0; for (BlockPos b : line) srv.overworld().setBlockAndUpdate(b, COLORS[i++ % COLORS.length].defaultBlockState()); });
+		server.runCommand(String.format("tp @a %.1f %d %.1f -90 20", start.getX() + 0.5, start.getY() + 1, start.getZ() + 0.5));
+		ctx.waitTicks(20);
+		ctx.runOnClient(mc -> ParkourBot.BOT.setEnabled(true));
+		int made = 0, t = 0, skips = 0, placed = k;
+		BlockPos behind = null;
+		String fail = null;
+		long t0 = System.currentTimeMillis();
+		int lastLand = 0;
+		while (made < goal) {
+			ctx.waitTick();
+			t++;
+			Vec3 pos = ctx.computeOnClient(mc -> mc.player.position());
+			boolean ground = ctx.computeOnClient(mc -> mc.player.onGround());
+			BlockPos cur = line.peekFirst();
+			BlockPos[] arr = line.toArray(new BlockPos[0]);
+			if (pos.y < Math.min(cur.getY(), arr[1].getY()) - 3) {
+				fail = "FELL going " + cur.toShortString() + " -> " + arr[1].toShortString() + ", status: " + ctx.computeOnClient(mc -> ParkourBot.BOT.status());
+				final String why = fail;
+				ctx.runOnClient(mc -> ParkourBot.BOT.saveBlackbox("test: " + why));
+				break;
+			}
+			if (t - lastLand > 20 * 20) { fail = "stuck 20 s, status: " + ctx.computeOnClient(mc -> ParkourBot.BOT.status()); break; }
+			if (!ground) continue;
+			for (int i = 1; i < arr.length; i++) {
+				BlockPos b = arr[i];
+				if (Math.abs(pos.y - (b.getY() + 1)) < 0.01 && pos.x > b.getX() - 0.3 && pos.x < b.getX() + 1.3 && pos.z > b.getZ() - 0.3 && pos.z < b.getZ() + 1.3) {
+					if (i > 1) {
+						fail = "SKIPPED: landed on block +" + i + " instead of the next one (" + arr[1].toShortString() + " -> " + b.toShortString() + ")";
+						final String why = fail;
+						ctx.runOnClient(mc -> ParkourBot.BOT.saveBlackbox("test: " + why));
+						break;
+					}
+					made++;
+					lastLand = t;
+					final BlockPos old = behind;
+					behind = line.pollFirst();
+					BlockPos nb = gen.get();
+					if (nb == null) { fail = "generator boxed in"; break; }
+					line.addLast(nb);
+					final int col = placed++;
+					server.runOnServer(srv -> {
+						if (old != null) srv.overworld().setBlockAndUpdate(old, Blocks.AIR.defaultBlockState());
+						srv.overworld().setBlockAndUpdate(nb, COLORS[col % COLORS.length].defaultBlockState());
+					});
+					if (made % 100 == 0) System.out.println("[PK-TEST] ahead: " + made + " blocks");
+					break;
+				}
+			}
+			if (fail != null) break;
+		}
+		int chains = ctx.computeOnClient(mc -> ParkourBot.BOT.turboChains);
+		int queue = ctx.computeOnClient(mc -> ParkourBot.BOT.queueOrder);
+		ctx.runOnClient(mc -> ParkourBot.BOT.setEnabled(false));
+		report.add(String.format("AHEAD k=%d: %s %d/%d blocks in %.1fs (%.2f blocks/s, %d turbo chains, spawn order used %d times)%s", k, made >= goal ? "PASS" : "FAIL", made, goal,
+				t / 20.0, made / (t / 20.0), chains, queue, fail != null ? " - " + fail : ""));
+		System.out.println("[PK-TEST] " + report.get(report.size() - 1));
 	}
 
 	/** Random course with jumps a player can make (late = standing starts, so a bit shorter). */
@@ -233,6 +570,7 @@ public class ParkourClientTest implements FabricClientGameTest {
 		server.runCommand(String.format("tp @a %d %d %d -90 20", start.getX(), start.getY() + 1, start.getZ()));
 		server.runCommand(String.format("tp @a %.1f %d %.1f -90 20", start.getX() + 0.5, start.getY() + 1, start.getZ() + 0.5));
 		ctx.waitTicks(20);
+		final int warpsBefore = warpCalls.get();
 		ctx.runOnClient(mc -> ParkourBot.BOT.setEnabled(true));
 		ctx.runOnClient(mc -> ParkourBot.BOT.debug = System.getenv("PK_TRACE") != null);
 
@@ -257,6 +595,8 @@ public class ParkourClientTest implements FabricClientGameTest {
 				int[] j = jumps.get(Math.min(reached, jumps.size() - 1));
 				String status = ctx.computeOnClient(mc -> ParkourBot.BOT.status());
 				fail = "FELL after block " + reached + " (jump " + j[0] + "," + j[1] + "," + j[2] + ") last status: " + status;
+				final String why = name + ": " + fail;
+				ctx.runOnClient(mc -> ParkourBot.BOT.saveBlackbox("test: " + why));
 				break;
 			}
 			if (ground) {
@@ -285,6 +625,9 @@ public class ParkourClientTest implements FabricClientGameTest {
 					}
 				}
 			}
+			if (fail == null && warpCalls.get() > warpsBefore) {
+				fail = "WARPED on a regular course, status: " + ctx.computeOnClient(mc -> ParkourBot.BOT.status());
+			}
 			if (fail != null) break;
 			if (late) {
 				final int now = t;
@@ -300,9 +643,11 @@ public class ParkourClientTest implements FabricClientGameTest {
 			if (reached == blocks.size() - 1) break;
 		}
 		int jumpsMade = ctx.computeOnClient(mc -> ParkourBot.BOT.jumps);
+		int chains = ctx.computeOnClient(mc -> ParkourBot.BOT.turboChains);
+		ctx.runOnClient(mc -> ParkourBot.BOT.turboChains = 0);
 		ctx.runOnClient(mc -> ParkourBot.BOT.setEnabled(false));
-		String result = String.format("%s: %s %d/%d blocks in %.1fs (%d jumps pressed, lowest food %d)%s", name,
-				reached == blocks.size() - 1 && fail == null ? "PASS" : "FAIL", reached, blocks.size() - 1, t / 20.0, jumpsMade, minFood,
+		String result = String.format("%s: %s %d/%d blocks in %.1fs (%d jumps pressed, %d turbo chains, lowest food %d)%s", name,
+				reached == blocks.size() - 1 && fail == null ? "PASS" : "FAIL", reached, blocks.size() - 1, t / 20.0, jumpsMade, chains, minFood,
 				fail != null ? " - " + fail : (reached == blocks.size() - 1 ? "" : " - timed out, status: " + ctx.computeOnClient(mc -> ParkourBot.BOT.status())));
 		report.add(result);
 		System.out.println("[PK-TEST] " + result);

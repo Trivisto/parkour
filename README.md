@@ -8,7 +8,7 @@ A Fabric client mod for **Minecraft 1.21.11** that does block-to-block sky parko
 
 The bot doesn't guess. It has an exact copy of vanilla player physics (input handling, sprint-jump boost, air drag, gravity, block friction, and real block collisions). Every tick it tries out dozens of possible key presses in that simulation and picks the one that lands deepest inside the next block.
 
-- **Finds the closest block.** It scans nearby blocks (up, across, and up to 8 down) and always goes to the closest new block, including blocks that reappear in spots it already used.
+- **Finds the right next block.** It scans nearby blocks (up, across, and up to 8 down) and goes to the closest new block, including blocks that reappear in spots it already used. On infinite-parkour courses it also tracks when each block appeared, so it follows the course's real order even when a later block happens to be closer.
 - **Waits for late blocks.** By default it watches for 1 second before each jump, so it can tell when a block loads late or a farther one spawns before the closer one.
 - **Run-ups.** For a long jump from a standstill, it backs up to the far edge of the block first.
 - **Steers mid-air.** It holds or releases W and S in the air, and steers around overhangs, to land in the middle.
@@ -17,6 +17,11 @@ The bot doesn't guess. It has an exact copy of vanilla player physics (input han
 - **Eats by itself.** When food drops to 14/20 it stops on a block, eats the best safe food from the hotbar, offhand or inventory, then carries on. Without that, at 6 food Minecraft stops you sprinting and long jumps miss.
 - **Never jumps to its death.** If the simulation says a jump off the edge would fall, it brakes and re-plans instead.
 - **Safe stop.** Pressing J mid-jump finishes the jump, lands and brakes before letting go. Press J twice to stop instantly.
+- **Turbo mode.** When it already saw the next block during the flight and the jump checks out clean, it jumps again the moment it lands, keeping its sprint. About 17% faster than elite in testing.
+- **Restarts by itself (auto-warp).** Off the course (on land with no parkour around, fell, stuck, died, or the server says "You lost"), it runs `/warp parkour`, walks to the nearest gold pressure plate (pathfinding around walls, lava and other plates), and starts again once it sees a clear 1-block parkour block.
+- **Knows when a run is done.** It reads the course's "You receive $..." messages: it starts over the moment a run hits the payout cap, or after too many blocks without a reward.
+- **Black box.** If a run is lost, the last 10 seconds of what it saw and did are saved to `.minecraft/parkourbot-blackbox/`.
+- **Remembers settings** in `config/parkourbot.properties`.
 
 ## Install
 
@@ -32,7 +37,12 @@ The bot doesn't guess. It has an exact copy of vanilla player physics (input han
 | `/parkour on` / `off` | Turn on / stop safely |
 | `/parkour wait <seconds>` | How long to watch for the closest block before each jump (default 1) |
 | `/parkour wait elite` | Faster: spots the next block mid-air, short 0.3 s check, keeps sprinting instead of braking, takes the first clean jump |
-| `/parkour stats` | Jumps and landings so far |
+| `/parkour wait turbo` | Elite, plus jumps again the moment it lands when the next block was already in sight. Best when the course shows blocks ahead; for blocks that load late, use normal mode |
+| `/parkour autowarp on` / `off` / `now` | Restart by itself when off the course (on by default) |
+| `/parkour autowarp command <command>` | The warp command (default `warp parkour`) |
+| `/parkour reward <blocks>` | Start over after this many blocks without a money reward (default 100, 0 = off) |
+| `/parkour cap <blocks>` | Start over the moment a run reaches this streak (default 2000, 0 = off) |
+| `/parkour stats` | Jumps, landings, turbo chains, warps, rewards and lost runs |
 
 ## Build from source
 
@@ -45,6 +55,8 @@ The jar ends up in `build/libs/`. There's also an automated in-game test that bu
 ```
 ./gradlew runClientGameTest
 ```
+
+Set `PK_MODE=elite` or `PK_MODE=turbo` to run the courses in that mode, `PK_AHEAD=600,3` for an infinite-parkour course with 3 blocks visible ahead, and `PK_WARP=1` for just the auto-warp and reward tests.
 
 ## Fair use
 

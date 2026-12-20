@@ -44,6 +44,14 @@ public final class Bot {
 	/** How long the closest next block must stay the same before we jump (ticks). */
 	public int settleTicks = 20;
 	public boolean elite;                // "/parkour wait elite": as fast as possible
+	/**
+	 * "/parkour wait turbo": elite, plus jump again on the landing tick (keeping the sprint) when the next block
+	 * was already seen, unchanged, all through the flight AND the simulation says a clean jump is possible from
+	 * the speed we land with. When either check fails it does exactly what elite does.
+	 */
+	public boolean turbo;
+	public int turboChains;              // landings that jumped on without stopping (for /parkour stats)
+	private boolean turboLanding;        // this tick: just landed, next block already watched mid-air
 	public boolean stopping;             // J pressed mid-run: finish the jump, land, brake, then turn off
 	private int noTargetTicks;           // how long we've seen no next block (to search wider)
 	private int edgeRefusals;            // times we refused a jump that would miss
@@ -60,12 +68,45 @@ public final class Bot {
 	private Vec3 runupPoint;             // where to stand first for a long jump (far side of the block)
 	private boolean runupDone;
 	private final AutoEat eat = new AutoEat();
+	/** Off the course (land, fell, stuck, died): /warp parkour, walk to the gold plate, start again. */
+	public final AutoWarp warp = new AutoWarp();
+	private boolean onCourse;            // landed on a real parkour block since (re)starting
+	private double lastCourseY;          // height of the last parkour block we landed on
+	private int offTicks;                // ticks on the ground with nothing to jump to
+	private int sinceLanding;            // ticks since the last landing on a target
+	private int deathTicks;
+	private Vec3 lastPos;                // last tick's position, to notice teleports
+	private boolean denseHere;           // lots of ground around us: land, not sky parkour
+	/** Blocks jumped without the server's money reward ("You receive +$5000 ...") before we warp. 0 = off. */
+	public int rewardEvery = 100;
+	private int sinceReward;             // parkour landings since the last reward message (or start)
+	public int rewards;                  // reward messages seen (for /parkour stats)
+	/** The server stops paying at this streak: warp and start over the moment we reach it. 0 = off. */
+	public int rewardCap = 2000;
+	private String pending;              // a server message told us to start over (lost / reached the cap)
+	public int losses;                   // "You lost" messages (for /parkour stats)
+
+	// Spawn order: on infinite-parkour servers the next block is the one that appeared first, not always the closest.
+	private final java.util.Map<BlockPos, Long> born = new java.util.HashMap<>();   // block -> tick we saw it appear
+	private it.unimi.dsi.fastutil.longs.LongOpenHashSet airSeen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+	private long botTick;                // ticks the bot has run (clock for "born")
+	private long landTick;               // botTick when we landed on the current block
+	public int queueOrder;               // times spawn order picked a block other than the closest
+
+	// black box: the last 10 s of what the bot saw and did, saved to a file when a run is lost
+	private final ArrayDeque<String> blackbox = new ArrayDeque<>();
+	private String lastInput = "";
+	private String lastScan = "";
+	private long ticksRun;
+	private String lastDecision = "";
 	private BlockPos refusedOn;          // block where we last refused a jump that would fall
 
 	// ------------------------------------------------------------------ public control
 
 	public void setEnabled(boolean on) {
 		enabled = on;
+		warp.cancel();
+		if (on) warp.onCourse();             // a fresh start: forget earlier failed warps
 		reset();
 		if (!on) release();
 	}
@@ -89,12 +130,133 @@ public final class Bot {
 		aim = Vec3.ZERO;
 		preCandidate = null;
 		preStable = 0;
+		turboLanding = false;
+		onCourse = false;
+		offTicks = 0;
+		sinceLanding = 0;
+		deathTicks = 0;
+		lastPos = null;
+		denseHere = false;
+		sinceReward = 0;
+		pending = null;
+		born.clear();
+		airSeen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+		landTick = 0;
+	}
+
+	/**
+	 * Watch the area for blocks that appear (were air last tick, aren't now). Blocks already there when we
+	 * first looked, or that just came into range or loaded, get no time: only blocks we saw spawn are ordered.
+	 */
+	private void watchSpawns(Level level, LocalPlayer p) {
+		BlockPos c = p.blockPosition();
+		it.unimi.dsi.fastutil.longs.LongOpenHashSet air = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(16384);
+		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+		for (int dx = -14; dx <= 14; dx++) {
+			for (int dz = -14; dz <= 14; dz++) {
+				int x = c.getX() + dx, z = c.getZ() + dz;
+				if (!level.hasChunk(x >> 4, z >> 4)) continue;
+				for (int dy = -10; dy <= 4; dy++) {
+					m.set(x, c.getY() + dy, z);
+					long key = m.asLong();
+					if (level.getBlockState(m).isAir()) {
+						air.add(key);
+						if (!born.isEmpty()) born.remove(m);
+					} else if (airSeen.contains(key) && !born.containsKey(m)) {
+						born.put(m.immutable(), botTick);
+					}
+				}
+			}
+		}
+		airSeen = air;
+		if (born.size() > 512) born.entrySet().removeIf(e -> botTick - e.getValue() > 600);
+	}
+
+	/** A chat message from the server. */
+	public void onServerMessage(String text) {
+		String t = text.toLowerCase(java.util.Locale.ROOT);
+		if (t.contains("you receive") && t.contains("$")) {
+			sinceReward = 0;
+			rewards++;
+			// "You've reached 2000 blocks": the server pays nothing after the cap, so start over right away
+			java.util.regex.Matcher m = java.util.regex.Pattern.compile("reached (\\d+) blocks").matcher(t);
+			if (rewardCap > 0 && m.find() && Integer.parseInt(m.group(1)) >= rewardCap && enabled && !warp.active()) {
+				pending = "reached the " + rewardCap + "-block cap";
+			}
+		}
+		if (t.contains("you lost with a score")) {
+			losses++;
+			if (enabled && !warp.active() && pending == null) {
+				saveBlackbox(text);
+				pending = "lost the run";
+			}
+		}
+	}
+
+	// ------------------------------------------------------------------ black box
+
+	/** Every tick (end of tick): one line about where we are and what we decided. */
+	private void record(LocalPlayer p) {
+		if (!enabled || p == null) return;
+		ticksRun++;
+		Vec3 v = p.getDeltaMovement();
+		if (mc.level != null && current != null && ticksRun % 5 == 0) {
+			// what blocks could we see? (standable, not the one we're on), closest first
+			BlockPos f = p.blockPosition();
+			List<BlockPos> seen = new ArrayList<>();
+			for (int dy = -8; dy <= 2; dy++)
+				for (int dx = -6; dx <= 6; dx++)
+					for (int dz = -6; dz <= 6; dz++) {
+						BlockPos b = f.offset(dx, dy, dz);
+						if (!platform.contains(b) && standable(mc.level, b)) seen.add(b);
+					}
+			seen.sort(java.util.Comparator.comparingDouble(b -> b.distSqr(f)));
+			StringBuilder sb = new StringBuilder();
+			for (int i = 0; i < Math.min(8, seen.size()); i++) sb.append(seen.get(i).toShortString().replace(" ", "")).append(visited.contains(seen.get(i)) ? "v " : " ");
+			lastScan = sb.toString();
+		}
+		String line = String.format(java.util.Locale.ROOT,
+				"t=%d pos=%.3f,%.3f,%.3f v=%.3f,%.3f,%.3f ground=%s food=%d | on=%s target=%s cand=%s(%d) pre=%s(%d) chainLanding=%s queue=%d | in[%s] | %s | %s",
+				ticksRun, p.getX(), p.getY(), p.getZ(), v.x, v.y, v.z, p.onGround(), p.getFoodData().getFoodLevel(),
+				s(current), s(target), s(candidate), stableTicks, s(preCandidate), preStable, turboLanding, queueOrder, lastInput, status,
+				ticksRun % 5 == 0 ? "near: " + lastScan : "");
+		blackbox.addLast(line);
+		while (blackbox.size() > 200) blackbox.removeFirst();
+	}
+
+	private static String s(BlockPos b) {
+		return b == null ? "-" : b.toShortString().replace(" ", "");
+	}
+
+	/** Save the last 10 s to .minecraft/parkourbot-blackbox/ (keeps the newest 40 files). */
+	public void saveBlackbox(String why) {
+		try {
+			java.nio.file.Path dir = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("parkourbot-blackbox");
+			java.nio.file.Files.createDirectories(dir);
+			String name = "loss-" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".txt";
+			StringBuilder sb = new StringBuilder();
+			sb.append("why: ").append(why).append('\n');
+			sb.append("mode: ").append(turbo ? "turbo" : elite ? "elite" : "normal").append(", wait ").append(settleTicks).append(" ticks\n");
+			sb.append("jumps ").append(jumps).append(", landings ").append(landings).append(", turbo chains ").append(turboChains).append('\n');
+			for (String l : blackbox) sb.append(l).append('\n');
+			java.nio.file.Files.writeString(dir.resolve(name), sb.toString());
+			try (var files = java.nio.file.Files.list(dir)) {
+				List<java.nio.file.Path> all = files.filter(x -> x.getFileName().toString().startsWith("loss-")).sorted().toList();
+				for (int i = 0; i < all.size() - 40; i++) java.nio.file.Files.deleteIfExists(all.get(i));
+			}
+		} catch (Exception e) {
+			System.err.println("[parkourbot] couldn't save the black box: " + e);
+		}
 	}
 
 	/** Stop safely: never let go of the controls in the middle of a jump. */
 	public void requestStop() {
 		LocalPlayer p = mc.player;
 		if (!enabled) return;
+		if (warp.active()) {                     // walking to the plate: nothing mid-jump to finish
+			setEnabled(false);
+			return;
+		}
 		if (p == null || (p.onGround() && Math.hypot(p.getDeltaMovement().x, p.getDeltaMovement().z) < 0.02)) {
 			setEnabled(false);
 		} else {
@@ -121,6 +283,56 @@ public final class Bot {
 		lastYaw = p.getYRot();
 		lastPitch = p.getXRot();
 		steered = true;
+		botTick++;
+
+		if (warp.on && !stopping) {
+			// Died: respawn, then warp back to the start.
+			if (p.isDeadOrDying() || mc.screen instanceof net.minecraft.client.gui.screens.DeathScreen) {
+				if (++deathTicks == 30) {
+					p.respawn();
+					mc.setScreen(null);
+				}
+				if (deathTicks > 200) deathTicks = 0;   // didn't respawn: try again
+				status = "died: respawning";
+				return;
+			}
+			if (deathTicks > 0) {
+				startWarp("died");
+				return;
+			}
+			if (warp.active()) {
+				boolean done = warp.tick(this, p, level);
+				status = warp.status();
+				if (done && enabled) {
+					reset();
+					lastPos = p.position();
+					status = "starting the course";
+					ParkourBot.say("§aBack at the start§r, going again.");
+				}
+				return;
+			}
+			// The server said we lost, or we hit the payout cap: start over now (no 15 s of looking around).
+			if (pending != null) {
+				startWarp(pending);
+				return;
+			}
+			// Teleported (a checkpoint, the server's fall reset...): start fresh from where we are now.
+			Vec3 here = p.position();
+			if (lastPos != null && here.distanceTo(lastPos) > 6) {
+				reset();
+				lastPos = here;
+				apply(p, new Sim.Input(p.getYRot(), 0, false, false));
+				status = "teleported, looking around";
+				return;
+			}
+			lastPos = here;
+			// Falling far below the last block we stood on (into the void?): warp right away.
+			if (!p.onGround() && current != null && now.y < current.getY() - 24) {
+				startWarp("falling");
+				return;
+			}
+			if (!eat.active()) sinceLanding++;
+		}
 
 		// Stopping: keep flying the jump, land, brake to a stop on the block, then let go.
 		if (stopping) {
@@ -166,12 +378,26 @@ public final class Bot {
 						Vec3 d = Vec3.atCenterOf(support).subtract(Vec3.atCenterOf(current));
 						if (d.horizontalDistanceSqr() > 0.01) travelDir = new Vec3(d.x, 0, d.z).normalize();
 					}
-					if (onTarget) landings++;
+					if (onTarget) {
+						landings++;
+						sinceLanding = 0;
+						if (targetPlatform.size() <= 4) {   // a real parkour block: the course is going fine
+							onCourse = true;
+							lastCourseY = support.getY();
+							sinceReward++;
+							warp.onCourse();
+						}
+					}
 					current = support;
+					landTick = botTick;
 					platform = platformOf(level, support);
 					visited.addAll(platform);
 					target = null;
-					if (elite && onTarget && preCandidate != null && standable(level, preCandidate)) {
+					if (turbo && onTarget && preCandidate != null && preStable >= settleTicks && standable(level, preCandidate)) {
+						candidate = preCandidate;            // watched it the whole flight: may jump on right away
+						stableTicks = preStable;             // (step 2 still checks it's the closest from here)
+						turboLanding = true;
+					} else if (elite && onTarget && preCandidate != null && standable(level, preCandidate)) {
 						candidate = preCandidate;            // already watched it in the air...
 						stableTicks = Math.min(preStable, Math.max(0, settleTicks - 4)); // ...but always watch 4 ticks on the block too
 					} else {
@@ -185,6 +411,8 @@ public final class Bot {
 				}
 			}
 		}
+
+		watchSpawns(level, p);
 
 		// Hungry? Stop on the block and eat (at 6 food or less Minecraft won't sprint, and long jumps need it).
 		if (p.onGround() && !jumpedLastTick && current != null && !stopping && eat.wantsToEat(p)) {
@@ -209,9 +437,14 @@ public final class Bot {
 		}
 		eat.warnIfStarving(p);
 
+		// Lots of ground around us? Then only real (clear, 1-block) parkour blocks count as "next".
+		if (warp.on && current != null && p.onGround() && (p.tickCount % 5 == 0 || sinceLanding < 2)) {
+			denseHere = density(level, current, null) >= 12;
+		}
+
 		// 2) Where to next? Watch for a moment: blocks can load late or out of order, and we always want the closest.
 		if (current != null && p.onGround() && !jumpedLastTick) {
-			BlockPos closest = findTarget(level, p, false);
+			BlockPos closest = findTarget(level, p, false, landTick);
 			noTargetTicks = closest == null ? noTargetTicks + 1 : 0;
 			if (closest == null || !closest.equals(candidate)) {
 				candidate = closest;
@@ -228,11 +461,34 @@ public final class Bot {
 				target = candidate; aim = Vec3.ZERO; edgeRefusals = 0;
 				targetPlatform = platformOf(level, target);
 				waitTicks = 0;
-				planRunup(level, p, now, consts);
+				if (turboLanding) {
+					if (turboClean(level, p, now, consts)) {
+						turboChains++;                       // clean jump from this speed: go on, no run-up needed
+						runupPoint = null;
+						runupDone = false;
+					} else {
+						// not clean from the speed we landed with: do exactly what elite does (brake, watch, re-plan)
+						target = null;
+						targetPlatform = new HashSet<>();
+						stableTicks = Math.min(stableTicks, Math.max(0, settleTicks - 3));
+					}
+				} else {
+					planRunup(level, p, now, consts);
+				}
 			}
 		}
+		turboLanding = false;
 		if (target != null && !standable(level, target)) {      // it vanished
 			target = null;
+		}
+
+		// Off the course? (on land with no parkour around, fell, nothing to jump to, stuck)
+		if (warp.on && p.onGround() && !jumpedLastTick && current != null && !eat.active() && !stopping) {
+			String why = offCourse(now);
+			if (why != null) {
+				startWarp(why);
+				return;
+			}
 		}
 
 		// Elite: while flying, already look for the block after the one we're landing on.
@@ -241,7 +497,7 @@ public final class Bot {
 			Set<BlockPos> savedPlat = platform;
 			current = target;
 			platform = targetPlatform;
-			BlockPos nc = findTarget(level, p, false);
+			BlockPos nc = findTarget(level, p, false, botTick);
 			current = savedCur;
 			platform = savedPlat;
 			if (nc != null && nc.equals(preCandidate)) preStable++;
@@ -251,7 +507,7 @@ public final class Bot {
 		if (target == null) {
 			waitTicks++;
 			if (current == null) status = "looking for a block to stand on";
-			else if (candidate == null) status = "waiting for the next block...";
+			else if (candidate == null) status = warp.on && !onCourse ? "waiting to see a clear 1-block parkour to start" : "waiting for the next block...";
 			else status = "watching " + candidate.toShortString() + " (" + (settleTicks - stableTicks) + " ticks)";
 			// Elite: don't brake while making sure - keep sprinting at the block we're watching if that's safe.
 			if (elite && candidate != null && current != null && p.onGround()) {
@@ -574,9 +830,98 @@ public final class Bot {
 		return best;
 	}
 
+	/**
+	 * Turbo: from the speed we just landed with, does running the exact way planGround runs (same sprint rule,
+	 * same aim) reach a clean jump (elite's jump-now score) before leaving the block? Only then do we skip the
+	 * brake. Any doubt: false, and the bot does what elite does.
+	 */
+	private boolean turboClean(Level level, LocalPlayer p, Sim.State start, Sim.Consts c) {
+		Vec3 tc = targetCenter();
+		Sim.State s = start.copy();
+		for (int k = 0; k < 14; k++) {
+			if (bestJump(level, p, s, c).score >= 0.42) return true;
+			double dist = Math.hypot(tc.x - s.x, tc.z - s.z);
+			boolean sprintRun = dist > 1.4 || target.getY() > current.getY();
+			Sim.step(s, new Sim.Input(yawTo(s, tc), 1, sprintRun, false), level, p, c);
+			if (!s.onGround || !supportedBy(level, s, platform)) return false;
+		}
+		return false;
+	}
+
+	// ------------------------------------------------------------------ auto-warp
+
+	/** Why we're off the course, or null if we're fine. Called on the ground, between jumps. */
+	private String offCourse(Sim.State now) {
+		if (onCourse && now.y < lastCourseY - 6) return "fell off";
+		boolean nothing = target == null && candidate == null;
+		offTicks = nothing ? offTicks + 1 : 0;
+		int limit = !onCourse ? 300 : denseHere ? 40 : 120;
+		if (offTicks >= limit) {
+			return !onCourse ? "no clear parkour block to start on for 15 s"
+					: denseHere ? "on land, no parkour blocks around" : "no next block for " + limit / 20 + " s";
+		}
+		if (sinceLanding > 20 * 45) return "stuck for 45 s";
+		if (rewardEvery > 0 && sinceReward >= rewardEvery) return rewardEvery + " blocks without a money reward";
+		return null;
+	}
+
+	/** /parkour autowarp now */
+	public void warpNow() {
+		startWarp("asked to");
+	}
+
+	private void startWarp(String why) {
+		if (why.startsWith("fell") || why.startsWith("falling")) saveBlackbox("bot: " + why);
+		reset();
+		release();
+		if (!warp.begin(why)) {
+			setEnabled(false);
+			ParkourBot.say("§cParkour bot OFF");
+		}
+	}
+
+	/** Standable blocks within 2 across and 1 up/down (not counting the given ones). */
+	private static int density(Level level, BlockPos c, Set<BlockPos> skip) {
+		int n = 0;
+		for (int dy = -1; dy <= 1; dy++)
+			for (int dx = -2; dx <= 2; dx++)
+				for (int dz = -2; dz <= 2; dz++) {
+					BlockPos b = c.offset(dx, dy, dz);
+					if ((skip == null || !skip.contains(b)) && standable(level, b)) n++;
+				}
+		return n;
+	}
+
+	/** A clear parkour block: a small top (at most 4 blocks) with little other ground near it. */
+	private boolean clearBlock(Level level, BlockPos b) {
+		Set<BlockPos> seen = new HashSet<>();
+		ArrayDeque<BlockPos> q = new ArrayDeque<>();
+		q.add(b);
+		seen.add(b);
+		while (!q.isEmpty()) {
+			BlockPos x = q.poll();
+			for (Direction d : Direction.Plane.HORIZONTAL) {
+				BlockPos n = x.relative(d);
+				if (!seen.contains(n) && standable(level, n)) {
+					if (seen.size() >= 4) return false;
+					seen.add(n);
+					q.add(n);
+				}
+			}
+		}
+		Set<BlockPos> skip = new HashSet<>(platform);
+		skip.addAll(seen);
+		return density(level, b, skip) <= 6;
+	}
+
 	// ------------------------------------------------------------------ finding blocks
 
-	private BlockPos findTarget(Level level, LocalPlayer p, boolean wide) {
+	/**
+	 * The next block: the closest new one. Except for blocks we saw spawn (infinite parkour): a block that was
+	 * already waiting before ref (when we landed here) goes before one that spawned after it, and among the
+	 * waiting ones the first to spawn is next (the server's queue order).
+	 */
+	private BlockPos findTarget(Level level, LocalPlayer p, boolean wide, long ref) {
 		int R = 6, R2 = 40, minDy = -8;
 		Vec3 from = Vec3.atCenterOf(current);
 		Vec3 dir = travelDir;
@@ -587,6 +932,7 @@ public final class Bot {
 		}
 		BlockPos best = null;
 		double bestScore = 1e9;
+		List<BlockPos> spawned = new ArrayList<>();
 		int maxUp = 1 + (int) Math.floor(Math.max(0, Sim.Consts.of(p).jumpPower - 0.42) * 8);
 		for (BlockPos base : platform.size() > 60 ? List.of(current) : platform) {
 			for (int dy = minDy; dy <= maxUp; dy++) {
@@ -595,17 +941,39 @@ public final class Bot {
 						if (dx * dx + dz * dz > R2) continue;
 						BlockPos b = base.offset(dx, dy, dz);
 						if (visited.contains(b) || platform.contains(b) || !standable(level, b)) continue;
+						Long bb = born.get(b);
+						if (bb != null && bb < ref && botTick - bb < 400 && !spawned.contains(b)) spawned.add(b);
 						Vec3 to = Vec3.atCenterOf(b).subtract(from);
 						Vec3 flat = new Vec3(to.x, 0, to.z);
 						double h = flat.length();
 						double forward = h < 1e-3 ? 0 : flat.normalize().dot(dir);
 						// the closest block wins; direction only breaks ties
 						double score = to.length() - forward * 0.01;
+						if (score < bestScore && warp.on && (denseHere || !onCourse) && !clearBlock(level, b)) continue;
 						if (score < bestScore) {
 							bestScore = score;
 							best = b;
 						}
 					}
+				}
+			}
+		}
+		if (best != null && !spawned.isEmpty()) {
+			Long bBest = born.get(best);
+			// the closest one spawned after we landed here: a block that was already waiting comes first
+			boolean bestNew = bBest != null && bBest >= ref;
+			boolean bestQueued = spawned.contains(best);
+			if (bestNew || (bestQueued && spawned.size() >= 2)) {
+				BlockPos first = null;
+				long fb = Long.MAX_VALUE;
+				for (BlockPos k : spawned) {
+					long v = born.get(k);
+					if (v < fb) { fb = v; first = k; }
+				}
+				if (first != null && !first.equals(best) && (bestNew || bBest - fb >= 4)
+						&& !(warp.on && (denseHere || !onCourse) && !clearBlock(level, first))) {
+					queueOrder++;
+					return first;
 				}
 			}
 		}
@@ -697,7 +1065,8 @@ public final class Bot {
 		return (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90f;
 	}
 
-	private void apply(LocalPlayer p, Sim.Input in) {
+	void apply(LocalPlayer p, Sim.Input in) {
+		lastInput = String.format(java.util.Locale.ROOT, "yaw=%.1f f=%d s=%d spr=%s jump=%s", in.yaw(), in.forward(), in.strafe(), in.sprint(), in.jump());
 		float yaw = Mth.wrapDegrees(in.yaw());
 		float old = p.getYRot();
 		// keep the yaw continuous so the camera doesn't spin
@@ -732,6 +1101,7 @@ public final class Bot {
 	 */
 	public void afterTick() {
 		LocalPlayer p = mc.player;
+		record(p);
 		if (!steered || p == null) return;
 		steered = false;
 		if (!enabled && !stopping) return;
