@@ -70,6 +70,8 @@ public final class Bot {
 	private final AutoEat eat = new AutoEat();
 	/** Off the course (land, fell, stuck, died): /warp parkour, walk to the gold plate, start again. */
 	public final AutoWarp warp = new AutoWarp();
+	/** Once a minute: stop on a block and tell chat about the clan. */
+	public final ClanAds ads = new ClanAds();
 	private boolean onCourse;            // landed on a real parkour block since (re)starting
 	private double lastCourseY;          // height of the last parkour block we landed on
 	private int offTicks;                // ticks on the ground with nothing to jump to
@@ -139,6 +141,7 @@ public final class Bot {
 		denseHere = false;
 		sinceReward = 0;
 		pending = null;
+		ads.cancel();
 		born.clear();
 		airSeen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 		landTick = 0;
@@ -413,6 +416,22 @@ public final class Bot {
 		}
 
 		watchSpawns(level, p);
+
+		// Time for a clan message? Stop on this block, say it, stay a moment, then go on.
+		if (onCourse && p.onGround() && !jumpedLastTick && current != null && !stopping && !eat.active() && ads.wants()
+				&& ads.tick(Math.hypot(now.vx, now.vz) < 0.03)) {
+			target = null;
+			candidate = null;
+			stableTicks = 0;
+			runupPoint = null;
+			runupDone = false;
+			turboLanding = false;
+			status = ads.status();
+			holdStill(level, p, now, consts, null);
+			return;
+		} else if (ads.active()) {
+			ads.cancel();
+		}
 
 		// Hungry? Stop on the block and eat (at 6 food or less Minecraft won't sprint, and long jumps need it).
 		if (p.onGround() && !jumpedLastTick && current != null && !stopping && eat.wantsToEat(p)) {

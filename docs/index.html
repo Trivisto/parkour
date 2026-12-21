@@ -98,6 +98,7 @@
   th { color: var(--muted); font-weight: 600; font-size: 13px; letter-spacing: 1px; text-transform: uppercase; background: #0e1730; }
   tr:last-child td { border-bottom: 0; }
   td:first-child { white-space: nowrap; }
+  @media (max-width: 700px) { td, td:first-child { display: block; white-space: normal; border-bottom: 0; } td:first-child { padding-bottom: 0; } td:last-child { border-bottom: 1px solid var(--line); } th:last-child { display: none; } }
   .elite { color: var(--gold); font-weight: 700; }
 
   .install { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; margin-top: 40px; }
@@ -144,7 +145,7 @@
         View source
       </a>
     </div>
-    <div class="meta"><span>Client-side only</span><span>Press J to start</span><span>Turbo mode</span><span>Restarts itself</span></div>
+    <div class="meta"><span>Client-side only</span><span>Press J to start</span><span>Turbo mode</span><span>Restarts itself</span><span>Auto totem</span></div>
   </div>
 </header>
 
@@ -174,8 +175,12 @@
     <div class="card"><div class="icon" style="background:#13262e">🛟</div><h3>Never jumps to its death</h3><p>If the simulation says a jump would fall short, it brakes on the edge and re-plans instead of going for it.</p></div>
     <div class="card"><div class="icon" style="background:#1a1f3d">🔁</div><h3>Restarts by itself</h3><p>Off the course (on land, fell, stuck, died, or the server says you lost)? It runs <code>/warp parkour</code>, walks to the nearest gold pressure plate around walls and lava, and starts again once it sees a clear parkour block.</p></div>
     <div class="card"><div class="icon" style="background:#22300f">💰</div><h3>Knows when a run is done</h3><p>Reads the course's money messages. Starts over when a run hits the payout cap, or when it's gone too many blocks without a reward.</p></div>
+    <div class="card"><div class="icon" style="background:#33270b">🛡️</div><h3>Auto totem</h3><p><code>/autototem on</code> keeps a totem in your offhand. When one is used, the next one goes in right away, also when the bot is off. What you held there goes to your inventory.</p></div>
+    <div class="card"><div class="icon" style="background:#2c1530">📣</div><h3>Recruits for your clan</h3><p>With <code>/clanad on</code> it stops on a block once a minute, says a line in chat, and jumps on. Pick your lines by clicking them in chat, and see how many people applied to join after each one. It stops if the server mutes you.</p></div>
+    <div class="card"><div class="icon" style="background:#26300f">🙋</div><h3>Answers clan seekers</h3><p>When a player asks something like "which clan has a totem farm?", the next message answers them by name instead of saying a normal line.</p></div>
+    <div class="card"><div class="icon" style="background:#0c2a3d">👥</div><h3>Two accounts, one team</h3><p>In duo mode two accounts take turns: each talks once a minute, so together there's a message every 30 seconds, never the same one twice in a row.</p></div>
     <div class="card"><div class="icon" style="background:#2b1a12">📼</div><h3>Black box</h3><p>If a run is ever lost, it saves the last 10 seconds of what it saw and did to <code>.minecraft/parkourbot-blackbox</code>, so the cause can be found and fixed.</p></div>
-    <div class="card"><div class="icon" style="background:#16262a">💾</div><h3>Remembers your settings</h3><p>Mode, auto-warp and reward settings are saved to <code>config/parkourbot.properties</code> and stay after a restart.</p></div>
+    <div class="card"><div class="icon" style="background:#16262a">💾</div><h3>Remembers your settings</h3><p>Everything you set is saved in the <code>config</code> folder and stays after a restart. Auto totem and clan messages are saved for each account.</p></div>
   </div>
 </section>
 
@@ -222,6 +227,16 @@
     <tr><td><code>/parkour autowarp command &lt;command&gt;</code></td><td>The warp command to use. Default <code>warp parkour</code>.</td></tr>
     <tr><td><code>/parkour reward &lt;blocks&gt;</code></td><td>Start over after this many blocks without a "You receive $..." message. Default <code>100</code>; <code>0</code> turns it off.</td></tr>
     <tr><td><code>/parkour cap &lt;blocks&gt;</code></td><td>Start over the moment a run reaches this streak (when the course stops paying). Default <code>2000</code>; <code>0</code> turns it off.</td></tr>
+    <tr><td><code>/autototem on</code> · <code>off</code></td><td>Always keep a totem in your offhand. Off by default.</td></tr>
+    <tr><td><code>/clanad on</code> · <code>off</code> · <code>now</code></td><td>Clan messages in chat while the bot runs. Off by default; <code>now</code> says one on the next block.</td></tr>
+    <tr><td><code>/clanad clan &lt;name&gt;</code></td><td>The clan to recruit for. Default <code>Void_Warriors</code>.</td></tr>
+    <tr><td><code>/clanad duo 1</code> · <code>2</code> · <code>off</code></td><td>Two accounts taking turns: <code>1</code> on one, <code>2</code> on the other.</td></tr>
+    <tr><td><code>/clanad every &lt;seconds&gt;</code></td><td>Time between two messages of one account. Default <code>60</code>, at least <code>30</code>.</td></tr>
+    <tr><td><code>/clanad list</code></td><td>All lines with buttons to click: turn a line on or off, or say it now. Also shows how many people applied after each one.</td></tr>
+    <tr><td><code>/clanad use 1 4 7</code> · <code>use all</code></td><td>Use only these lines, or all of them.</td></tr>
+    <tr><td><code>/clanad say &lt;number&gt;</code></td><td>Say this line on the next block.</td></tr>
+    <tr><td><code>/clanad add &lt;text&gt;</code> · <code>remove &lt;number&gt;</code></td><td>Add your own line, or delete one.</td></tr>
+    <tr><td><code>/clanad answer on</code> · <code>off</code></td><td>Answer players who ask for a clan. On by default when clan messages are on.</td></tr>
     <tr><td><code>/parkour stats</code></td><td>Jumps, landings, turbo chains, warps, rewards and lost runs so far.</td></tr>
   </table>
 </section>
@@ -235,10 +250,11 @@
     <div class="card"><b>STEP 3</b><h3>Jump</h3><p>Stand on the first block, face roughly where the course goes, and press <kbd>J</kbd>.</p></div>
   </div>
 
-  <details><summary>Does it work on servers?</summary><p>It's client-side, so it works anywhere you can play. But many multiplayer servers don't allow bots or movement automation, so check a server's rules before using it there. You're responsible for where you use it.</p></details>
+  <details><summary>Does it work on servers?</summary><p>It's client-side, so it works anywhere you can play. But many multiplayer servers don't allow bots, movement automation, auto totem or automatic chat messages, so check a server's rules before using it there. You're responsible for where you use it.</p></details>
   <details><summary>It's standing still. Is it stuck?</summary><p>It's probably waiting for the next block to load (the action bar says so). It only jumps to blocks that are close enough to be the next block. If nothing shows up for a while and auto-warp is on, it warps back to the start by itself.</p></details>
   <details><summary>Which mode should I use?</summary><p>Turbo is the fastest when the course already shows the next blocks. If blocks only appear late or out of order, normal mode (<code>/parkour wait 1</code>) is the safest: it's the one that passes every test course.</p></details>
   <details><summary>Does auto-warp work on my server?</summary><p>It needs a warp command that takes you to the parkour start and a gold (light weighted) pressure plate that starts the course. Set the command with <code>/parkour autowarp command</code>, or turn it off with <code>/parkour autowarp off</code>. If the warp doesn't work, it stops after a few tries instead of spamming.</p></details>
+  <details><summary>How do I use my own clan messages?</summary><p>Type <code>/clanad clan &lt;your clan&gt;</code> and the built-in lines use that name. They also mention a base, a totem farm and a trims shop, so turn off what doesn't fit your clan in <code>/clanad list</code>, add your own with <code>/clanad add</code>, and use <code>/clanad answer off</code>. Many servers mute people who repeat the same line, so keep several different ones.</p></details>
   <details><summary>Will it take fall damage on big drops?</summary><p>It can land on blocks up to 8 below, but in survival any drop over about 3 blocks hurts, just like when you do it yourself.</p></details>
   <details><summary>Can I build it myself?</summary><p>Yes, it's MIT-licensed. Clone the repo and run <code>./gradlew build</code>. <code>./gradlew runClientGameTest</code> runs the automated sky-course test.</p></details>
 </section>

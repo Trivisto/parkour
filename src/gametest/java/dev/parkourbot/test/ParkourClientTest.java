@@ -1,6 +1,8 @@
 package dev.parkourbot.test;
 
+import dev.parkourbot.AdScheduleCheck;
 import dev.parkourbot.ParkourBot;
+import dev.parkourbot.TestHooks;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
@@ -43,11 +45,21 @@ public class ParkourClientTest implements FabricClientGameTest {
 				ParkourBot.BOT.settleTicks = mode.equals("normal") ? 20 : 6;
 			});
 			report.add("mode: " + mode);
+			ctx.runOnClient(mc -> TestHooks.ads(false, 60, 0, System::currentTimeMillis, msg -> {}));   // the ad test turns them on
 			// auto-warp stays ON for every course: a regular course must never warp
 			ctx.runOnClient(mc -> {
 				ParkourBot.BOT.warp.on = true;
 				ParkourBot.BOT.warp.sender = cmd -> warpCalls.incrementAndGet();
 			});
+			if (System.getenv("PK_NEW") != null) {
+				report.addAll(AdScheduleCheck.run());
+				totemTest(ctx, server);
+				adReplyTest(ctx, server);
+				adTest(ctx, server);
+				System.out.println("[PK-TEST] ==================== PARKOUR TEST REPORT ====================");
+				for (String r : report) System.out.println("[PK-TEST] " + r);
+				return;
+			}
 			if (System.getenv("PK_WARP") != null) {
 				rewardTest(ctx, server);
 				messageTest(ctx, server, true);
@@ -104,6 +116,12 @@ public class ParkourClientTest implements FabricClientGameTest {
 				System.out.println("[PK-TEST] ==================== PARKOUR TEST REPORT ====================");
 				for (String r : report) System.out.println("[PK-TEST] " + r);
 				return;
+			}
+			if (System.getenv("PK_ONLY") == null) {
+				report.addAll(AdScheduleCheck.run());
+				totemTest(ctx, server);
+				adReplyTest(ctx, server);
+				adTest(ctx, server);
 			}
 			rewardTest(ctx, server);
 			messageTest(ctx, server, true);
@@ -393,6 +411,188 @@ public class ParkourClientTest implements FabricClientGameTest {
 		ctx.waitTicks(5);
 	}
 
+	private void result(String name, boolean pass, String details) {
+		report.add(name + ": " + (pass ? "PASS " : "FAIL ") + details);
+		System.out.println("[PK-TEST] " + report.get(report.size() - 1));
+	}
+
+	private static void command(ClientGameTestContext ctx, String cmd) {
+		ctx.runOnClient(mc -> mc.player.connection.sendCommand(cmd));
+	}
+
+	private static String offhand(ClientGameTestContext ctx) {
+		return ctx.computeOnClient(mc -> mc.player.getOffhandItem().getItem().toString().replace("minecraft:", ""));
+	}
+
+	/** Really dies 4 times with 4 totems (one of them in the hotbar), then runs out, then /autototem off. */
+	private void totemTest(ClientGameTestContext ctx, TestServerContext server) {
+		server.runCommand("clear @a");
+		server.runCommand("effect clear @a resistance");
+		BlockPos S = origin.offset(-300, 0, 300);
+		server.runOnServer(srv -> srv.overworld().setBlockAndUpdate(S, Blocks.STONE.defaultBlockState()));
+		server.runCommand(String.format("tp @a %.1f %d %.1f", S.getX() + 0.5, S.getY() + 1, S.getZ() + 0.5));
+		server.runCommand("item replace entity @a weapon.offhand with shield");
+		for (int i : new int[]{3, 9, 20}) server.runCommand("item replace entity @a inventory." + i + " with totem_of_undying");
+		server.runCommand("item replace entity @a hotbar.4 with totem_of_undying");
+		ctx.waitTicks(10);
+		boolean offByDefault = offhand(ctx).equals("shield");
+		command(ctx, "autototem on");
+		ctx.waitTicks(3);
+		boolean equipped = offhand(ctx).equals("totem_of_undying");
+		boolean shieldKept = ctx.computeOnClient(mc -> mc.player.getInventory().countItem(net.minecraft.world.item.Items.SHIELD)) == 1;
+		int slowest = 0;
+		boolean alive = true;
+		for (int i = 0; i < 4; i++) {
+			server.runCommand("damage @p 1000 minecraft:magic");
+			int t = 0, left = 3 - i;
+			while (t < 40 && !ctx.computeOnClient(mc -> mc.player.getInventory().countItem(net.minecraft.world.item.Items.TOTEM_OF_UNDYING) == left
+					&& (left == 0 || mc.player.getOffhandItem().is(net.minecraft.world.item.Items.TOTEM_OF_UNDYING)))) { ctx.waitTick(); t++; }
+			slowest = Math.max(slowest, t);
+			// the server must agree that it's there
+			boolean serverOk = server.computeOnServer(srv -> srv.getPlayerList().getPlayers().get(0).isAlive());
+			alive &= serverOk;
+			ctx.waitTicks(25);
+			boolean serverHand = server.computeOnServer(srv -> srv.getPlayerList().getPlayers().get(0).getOffhandItem().is(net.minecraft.world.item.Items.TOTEM_OF_UNDYING));
+			alive &= serverHand == (left > 0);
+		}
+		int used = ctx.computeOnClient(mc -> ParkourBot.TOTEM.used);
+		server.runCommand("give @a totem_of_undying");
+		ctx.waitTicks(5);
+		boolean refilled = offhand(ctx).equals("totem_of_undying");
+		command(ctx, "autototem off");
+		server.runCommand("item replace entity @a weapon.offhand with air");
+		server.runCommand("give @a totem_of_undying");
+		ctx.waitTicks(10);
+		boolean off = offhand(ctx).equals("air");
+		result("AUTO TOTEM", offByDefault && equipped && shieldKept && alive && slowest <= 5 && used == 4 && refilled && off,
+				"off at first " + offByDefault + ", equips " + equipped + ", shield kept " + shieldKept + ", survived 4 deaths " + alive + ", next totem in within " + slowest
+						+ " ticks, counted " + used + " used, picks up a new one " + refilled + ", off works " + off);
+		server.runCommand("clear @a");
+		server.runCommand("effect give @a resistance infinite 255 true");
+		server.runCommand("effect give @a saturation infinite 255 true");
+		server.runOnServer(srv -> srv.overworld().setBlockAndUpdate(S, Blocks.AIR.defaultBlockState()));
+	}
+
+	/** What the server and players say after an ad: cooldown, a join request, a player pretending to be the server, a mute. */
+	private void adReplyTest(ClientGameTestContext ctx, TestServerContext server) {
+		final long[] now = {1_790_000_000_000L};
+		List<String> said = new ArrayList<>();
+		ctx.runOnClient(mc -> TestHooks.ads(true, 60, 0, () -> now[0], msg -> { said.add(msg); mc.player.connection.sendChat(msg); }));
+		command(ctx, "clanad now");
+		ctx.waitTicks(5);
+		boolean echoed = said.size() == 1 && ctx.computeOnClient(mc -> TestHooks.seen()) == 1;
+		long before = ctx.computeOnClient(mc -> TestHooks.secondsLeft());
+		server.runCommand("tellraw @a \"[*] Please wait 4 sec before sending a message again.\"");
+		ctx.waitTicks(3);
+		long after = ctx.computeOnClient(mc -> TestHooks.secondsLeft());
+		server.runCommand("tellraw @a \"[*] Player Bob_12 has applied to join your clan.\"");
+		ctx.waitTicks(3);
+		int applied = ctx.computeOnClient(mc -> TestHooks.applied());
+		lineTest(ctx, server, now, said);
+		server.runCommand("tellraw @a \"Solaris [Member] Joker  \u21e8 You are muted!\"");
+		ctx.waitTicks(3);
+		boolean notFooled = ctx.computeOnClient(mc -> ParkourBot.BOT.ads.on);
+		server.runCommand("tellraw @a \"You are muted!\"");
+		ctx.waitTicks(3);
+		boolean stopped = !ctx.computeOnClient(mc -> ParkourBot.BOT.ads.on);
+		String longest = ctx.computeOnClient(mc -> TestHooks.longest());
+		result("AD REPLIES", echoed && before == 60 && after == 6 && applied == 1 && notFooled && stopped && longest.length() <= 256,
+				"seen in chat " + echoed + ", next in " + before + " s, after \"wait 4 sec\" in " + after + " s, join requests counted " + applied
+						+ ", ignores a player's fake mute " + notFooled + ", stops when muted " + stopped + ", longest message " + longest.length() + " characters");
+	}
+
+	/** Answering someone who asks for a clan, and picking lines: /clanad use, toggle (also by clicking) and say. */
+	private void lineTest(ClientGameTestContext ctx, TestServerContext server, long[] now, List<String> said) {
+		List<String> bad = new ArrayList<>();
+		java.util.function.Supplier<String> next = () -> {
+			now[0] += 61_000;
+			int n = said.size();
+			command(ctx, "clanad now");
+			ctx.waitTicks(4);
+			return said.size() == n ? "nothing" : said.get(said.size() - 1);
+		};
+		server.runCommand("tellraw @a \"[Member] ~Bob_12  \u21e8 which clan has a totem farm?\"");
+		ctx.waitTicks(3);
+		now[0] -= 30_000;                                      // it's his turn half a minute later
+		String s = next.get();
+		if (!s.startsWith("Bob_12 ") || !s.endsWith("/c join Void_Warriors")) bad.add("no answer to a player who asks: " + s);
+		if (next.get().contains("Bob_12")) bad.add("answered twice");
+		List<String> all = ctx.computeOnClient(mc -> TestHooks.lines());
+		command(ctx, "clanad use 3");
+		for (int i = 0; i < 2; i++) if (!(s = next.get()).equals(all.get(2))) bad.add("use 3 said: " + s);
+		ctx.runOnClient(mc -> mc.player.connection.sendUnattendedCommand("clanad toggle 3", null));   // what a click on [ON] does
+		ctx.waitTicks(2);
+		if (!(s = next.get()).equals("nothing")) bad.add("all off, but said: " + s);
+		command(ctx, "clanad say 5");
+		ctx.waitTicks(4);
+		if (!said.get(said.size() - 1).equals(all.get(4))) bad.add("say 5 said: " + said.get(said.size() - 1));
+		command(ctx, "clanad use 1 4 7");
+		ctx.waitTicks(2);
+		java.util.Set<String> three = new java.util.HashSet<>();
+		for (int i = 0; i < 6; i++) three.add(next.get());
+		if (!three.equals(java.util.Set.of(all.get(0), all.get(3), all.get(6)))) bad.add("use 1 4 7 said: " + three);
+		if (ctx.computeOnClient(mc -> TestHooks.linesAfterReload()) != 3) bad.add("choice not saved");
+		command(ctx, "clanad use all");
+		ctx.waitTicks(2);
+		if (ctx.computeOnClient(mc -> TestHooks.linesAfterReload()) != 10) bad.add("use all");
+		result("CHOOSING LINES", bad.isEmpty(), bad.isEmpty() ? "answers askers once, use / toggle by click / say / use all work and are saved" : bad.toString());
+	}
+
+	/** Courses with an ad every 5 s (much more often than in real use): each one must be said standing still, and no block missed. */
+	private void adTest(ClientGameTestContext ctx, TestServerContext server) {
+		boolean[] old = ctx.computeOnClient(mc -> new boolean[]{ParkourBot.BOT.elite, ParkourBot.BOT.turbo});
+		int oldWait = ctx.computeOnClient(mc -> ParkourBot.BOT.settleTicks);
+		String[] modes = {"elite", "normal", "turbo", "turbo duo 1", "turbo duo 2"};
+		for (int i = 0, seed = 40, retries = 0; i < modes.length; i++, seed++) {
+			String mode = modes[i];
+			int duo = mode.endsWith("1") ? 1 : mode.endsWith("2") ? 2 : 0;
+			List<String> bad = new ArrayList<>(), said = new ArrayList<>();
+			List<Long> at = new ArrayList<>();
+			ctx.runOnClient(mc -> {
+				ParkourBot.BOT.elite = !mode.equals("normal");
+				ParkourBot.BOT.turbo = mode.startsWith("turbo");
+				ParkourBot.BOT.settleTicks = mode.equals("normal") ? 20 : 6;
+				TestHooks.ads(true, 5, duo, () -> mc.level.getGameTime() * 50, msg -> {
+					Vec3 v = mc.player.getDeltaMovement();
+					if (!mc.player.onGround() || Math.hypot(v.x, v.z) > 0.03) bad.add("moving at ad " + (said.size() + 1));
+					if (!said.isEmpty() && said.get(said.size() - 1).equals(msg)) bad.add("same text twice");
+					said.add(msg);
+					at.add(mc.level.getGameTime() * 50);
+					mc.player.connection.sendChat(msg);
+				});
+			});
+			boolean late = i == 1;
+			int before = report.size();
+			run(ctx, server, "ads, " + mode + (late ? ", blocks load late" : ""), random(seed, mode.equals("normal") ? 20 : 40, late), late, seed);
+			boolean course = report.get(before).contains(": PASS");
+			if (!course && retries < 4) {
+				// is it the ads, or can't the bot do this course at all? Same course without them:
+				ctx.runOnClient(mc -> TestHooks.ads(false, 60, 0, System::currentTimeMillis, msg -> {}));
+				run(ctx, server, "same course without ads", random(seed, mode.equals("normal") ? 20 : 40, late), late, seed);
+				if (!report.get(before + 1).contains(": PASS")) {
+					retries++;
+					i--;                                      // not the ads' fault: use another course
+					continue;
+				}
+			}
+			long minGap = Long.MAX_VALUE;
+			for (int k = 0; k < at.size(); k++) {
+				if (k > 0) minGap = Math.min(minGap, at.get(k) - at.get(k - 1));
+				if (duo > 0 && Math.floorMod(at.get(k) - (duo - 1) * 2500L, 5000L) > 2250) bad.add("outside its turn");
+			}
+			if (at.size() > 1 && minGap < (duo == 0 ? 5000 : 2500)) bad.add("too soon after the last one");
+			int seen = ctx.computeOnClient(mc -> TestHooks.seen());
+			result("CLAN ADS " + mode, course && said.size() >= 3 && bad.isEmpty() && seen == said.size(),
+					said.size() + " ads, " + seen + " seen in chat, at least " + minGap / 1000.0 + " s apart" + (bad.isEmpty() ? "" : ", problems " + bad));
+		}
+		ctx.runOnClient(mc -> {
+			TestHooks.ads(false, 60, 0, System::currentTimeMillis, msg -> {});
+			ParkourBot.BOT.elite = old[0];
+			ParkourBot.BOT.turbo = old[1];
+			ParkourBot.BOT.settleTicks = oldWait;
+		});
+	}
+
 	private static long countFiles(java.nio.file.Path dir) {
 		try (var f = java.nio.file.Files.list(dir)) { return f.count(); } catch (Exception e) { return 0; }
 	}
@@ -580,6 +780,11 @@ public class ParkourClientTest implements FabricClientGameTest {
 		int minFood = 20;
 		for (t = 0; t < 20 * 180; t++) {
 			ctx.waitTick();
+			if (System.getenv("PK_STATUS") != null && t % 10 == 0) {
+				final int tt = t, rr = reached;
+				System.out.println("[PK-STATUS] " + name + " " + ctx.computeOnClient(mc -> String.format("t=%d reached=%d pos=%.3f,%.2f,%.3f yaw=%.0f sneak=%s screen=%s | %s", tt, rr,
+						mc.player.getX(), mc.player.getY(), mc.player.getZ(), mc.player.getYRot(), mc.player.isShiftKeyDown(), mc.screen, ParkourBot.BOT.status())));
+			}
 			minFood = Math.min(minFood, ctx.computeOnClient(mc -> mc.player.getFoodData().getFoodLevel()));
 			if (System.getenv("PK_TRACE") != null && reached >= 11) {
 				final int rr = reached, tt = t;

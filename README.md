@@ -20,6 +20,9 @@ The bot doesn't guess. It has an exact copy of vanilla player physics (input han
 - **Turbo mode.** When it already saw the next block during the flight and the jump checks out clean, it jumps again the moment it lands, keeping its sprint. About 17% faster than elite in testing.
 - **Restarts by itself (auto-warp).** Off the course (on land with no parkour around, fell, stuck, died, or the server says "You lost"), it runs `/warp parkour`, walks to the nearest gold pressure plate (pathfinding around walls, lava and other plates), and starts again once it sees a clear 1-block parkour block.
 - **Knows when a run is done.** It reads the course's "You receive $..." messages: it starts over the moment a run hits the payout cap, or after too many blocks without a reward.
+- **Recruits for your clan.** With `/clanad on`, once a minute it stops on a block, says a clan line in chat, and jumps on. Pick lines by clicking them in chat. It counts how many people applied to join within 2 minutes of each line. If a player just asked for a clan ("which clan has a totem farm?"), it answers them by name instead. It stops by itself if the server mutes you.
+- **Two accounts, one team.** In duo mode two accounts take turns, so each talks once a minute and together there's a message every 30 seconds.
+- **Auto totem.** Keeps a totem in your offhand and puts in the next one as soon as one is used, also when the bot is off.
 - **Black box.** If a run is lost, the last 10 seconds of what it saw and did are saved to `.minecraft/parkourbot-blackbox/`.
 - **Remembers settings** in `config/parkourbot.properties`.
 
@@ -42,6 +45,16 @@ The bot doesn't guess. It has an exact copy of vanilla player physics (input han
 | `/parkour autowarp command <command>` | The warp command (default `warp parkour`) |
 | `/parkour reward <blocks>` | Start over after this many blocks without a money reward (default 100, 0 = off) |
 | `/parkour cap <blocks>` | Start over the moment a run reaches this streak (default 2000, 0 = off) |
+| `/autototem on` / `off` | Always keep a totem in your offhand (off by default) |
+| `/clanad on` / `off` / `now` | Clan messages while the bot runs (off by default) |
+| `/clanad list` | All lines with buttons to click (on/off, say it now), and how many people applied after each |
+| `/clanad use 1 4 7` / `use all` | Use only these lines, or all of them |
+| `/clanad say <number>` | Say this line on the next block |
+| `/clanad answer on` / `off` | Answer players who ask for a clan, by name (on by default when clan messages are on) |
+| `/clanad add <text>` / `remove <number>` / `reload` | Change the messages, or edit `config/parkourbot-clan-ads.txt`. `{clan}` becomes the clan's name |
+| `/clanad every <seconds>` | Time between two messages of this account (default 60, at least 30) |
+| `/clanad clan <name>` | The clan to recruit for (default `Void_Warriors`) |
+| `/clanad duo 1` / `2` / `off` | Two accounts taking turns: `1` on one account, `2` on the other |
 | `/parkour stats` | Jumps, landings, turbo chains, warps, rewards and lost runs |
 
 ## Build from source
@@ -56,11 +69,11 @@ The jar ends up in `build/libs/`. There's also an automated in-game test that bu
 ./gradlew runClientGameTest
 ```
 
-Set `PK_MODE=elite` or `PK_MODE=turbo` to run the courses in that mode, `PK_AHEAD=600,3` for an infinite-parkour course with 3 blocks visible ahead, and `PK_WARP=1` for just the auto-warp and reward tests.
+Set `PK_MODE=elite` or `PK_MODE=turbo` to run the courses in that mode, `PK_AHEAD=600,3` for an infinite-parkour course with 3 blocks visible ahead, `PK_WARP=1` for just the auto-warp and reward tests, `PK_NEW=1` for just the clan message and auto totem tests, and `PK_HIDDEN=1` to run without showing the game window.
 
 ## Fair use
 
-This is an automation mod. Many multiplayer servers don't allow bots or movement automation, so check a server's rules before using it there. Not affiliated with Mojang or Microsoft.
+This is an automation mod. Many multiplayer servers don't allow bots, movement automation, auto totem or automatic chat messages, so check a server's rules before using it there. Not affiliated with Mojang or Microsoft.
 
 ## License
 

@@ -3,7 +3,7 @@
   "id": "parkourbot",
   "version": "${version}",
   "name": "Parkour Bot",
-  "description": "Jumps block-to-block parkour for you, using a physics simulation of every jump. Toggle with J or /parkour.",
+  "description": "Jumps block-to-block parkour for you, using a physics simulation of every jump. Toggle with J or /parkour. Also /clanad and /autototem.",
   "authors": ["Trivisto"],
   "contact": {
     "homepage": "https://trivisto.github.io/parkour",

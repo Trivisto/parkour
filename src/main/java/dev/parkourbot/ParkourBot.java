@@ -16,6 +16,7 @@ import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.lit
 
 public class ParkourBot implements ClientModInitializer {
 	public static final Bot BOT = new Bot();
+	public static final AutoTotem TOTEM = new AutoTotem();
 	private static KeyMapping toggleKey;
 	private int tick;
 	private static int errors;
@@ -28,6 +29,13 @@ public class ParkourBot implements ClientModInitializer {
 		// Inputs must be set BEFORE the player moves this tick.
 		ClientTickEvents.START_CLIENT_TICK.register(mc -> {
 			while (toggleKey.consumeClick()) toggle();
+			try {
+				TOTEM.tick();
+			} catch (Exception e) {
+				TOTEM.set(false);
+				e.printStackTrace();
+				say("§cAuto totem stopped after an error: " + e);
+			}
 			try {
 				BOT.tick();
 				errors = 0;
@@ -46,8 +54,16 @@ public class ParkourBot implements ClientModInitializer {
 		});
 		ClientPlayConnectionEvents.DISCONNECT.register((h, mc) -> BOT.setEnabled(false));
 		loadSettings();
+		BOT.ads.load();
+		ClientPlayConnectionEvents.JOIN.register((h, s, mc) -> loadAccount());
 		// server messages (the parkour plugin's "You receive +$5000 to your account")
-		net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.GAME.register((msg, overlay) -> BOT.onServerMessage(msg.getString()));
+		net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.GAME.register((msg, overlay) -> {
+			BOT.onServerMessage(msg.getString());
+			if (!overlay) BOT.ads.onChat(msg.getString());
+		});
+		// chat on servers without a chat plugin
+		net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.CHAT.register((msg, signed, from, type, time) -> BOT.ads.onChat("<" + msg.getString()));
+		ClientCommandRegistrationCallback.EVENT.register((dispatcher, reg) -> ExtraCommands.register(dispatcher));
 
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, reg) -> dispatcher.register(literal("parkour")
 				.executes(c -> { toggle(); return 1; })
@@ -136,6 +152,7 @@ public class ParkourBot implements ClientModInitializer {
 		BOT.setEnabled(on);
 		say(on ? "§aParkour bot ON§r - stand on the first block and look roughly where the course goes. Press J to stop."
 				: "§cParkour bot OFF");
+		if (on && BOT.ads.on) say("§7It also tells chat about " + BOT.ads.clan + " every " + BOT.ads.schedule.every + " s. /clanad off to stop that.");
 	}
 
 	// ------------------------------------------------------------------ settings (config/parkourbot.properties)
@@ -177,6 +194,56 @@ public class ParkourBot implements ClientModInitializer {
 			pr.store(out, "Parkour Bot settings (also changed in game with /parkour wait and /parkour autowarp)");
 		} catch (Exception e) {
 			System.err.println("[parkourbot] couldn't save settings: " + e);
+		}
+	}
+
+	// ------------------------------------------------------------------ settings of this account
+	// (two accounts can run from the same .minecraft folder, so these can't be in the shared file)
+
+	private static java.nio.file.Path accountFile;
+
+	static void loadAccount() {
+		String name = Minecraft.getInstance().getUser().getName().replaceAll("[^A-Za-z0-9_.-]", "_");
+		java.nio.file.Path f = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("parkourbot-account-" + name + ".properties");
+		if (f.equals(accountFile)) return;            // already loaded: a rejoin must not undo "stopped, you were muted"
+		accountFile = f;
+		if (!java.nio.file.Files.exists(f)) return;
+		java.util.Properties pr = new java.util.Properties();
+		try (var in = java.nio.file.Files.newBufferedReader(f)) {
+			pr.load(in);
+			TOTEM.set(Boolean.parseBoolean(pr.getProperty("autototem", "false")));
+			ClanAds ads = BOT.ads;
+			ads.set(Boolean.parseBoolean(pr.getProperty("clanad", "false")));
+			ads.answer = Boolean.parseBoolean(pr.getProperty("answer", "true"));
+			ads.clan = pr.getProperty("clan", ads.clan);
+			ads.schedule.every = Math.max(ExtraCommands.MIN_EVERY, Math.min(3600, Integer.parseInt(pr.getProperty("every", "60"))));
+			ads.schedule.duo = Math.max(0, Math.min(2, Integer.parseInt(pr.getProperty("duo", "0"))));
+			ads.stats.clear();
+			for (String k : pr.stringPropertyNames()) {
+				if (!k.startsWith("stats.")) continue;
+				String[] v = pr.getProperty(k).split(",");
+				ads.stats.put(k.substring(6), new int[]{Integer.parseInt(v[0]), Integer.parseInt(v[1])});
+			}
+		} catch (Exception e) {
+			System.err.println("[parkourbot] couldn't read " + f + ": " + e);
+		}
+	}
+
+	static void saveAccount() {
+		if (accountFile == null) return;
+		java.util.Properties pr = new java.util.Properties();
+		ClanAds ads = BOT.ads;
+		pr.setProperty("autototem", Boolean.toString(TOTEM.on));
+		pr.setProperty("clanad", Boolean.toString(ads.wanted));
+		pr.setProperty("answer", Boolean.toString(ads.answer));
+		pr.setProperty("clan", ads.clan);
+		pr.setProperty("every", Integer.toString(ads.schedule.every));
+		pr.setProperty("duo", Integer.toString(ads.schedule.duo));
+		ads.stats.forEach((m, s) -> pr.setProperty("stats." + m, s[0] + "," + s[1]));
+		try (var out = java.nio.file.Files.newBufferedWriter(accountFile)) {
+			pr.store(out, "Parkour Bot settings of this account (/autototem and /clanad)");
+		} catch (Exception e) {
+			System.err.println("[parkourbot] couldn't save " + accountFile + ": " + e);
 		}
 	}
 
