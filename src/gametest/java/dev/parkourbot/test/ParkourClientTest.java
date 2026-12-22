@@ -51,9 +51,19 @@ public class ParkourClientTest implements FabricClientGameTest {
 				ParkourBot.BOT.warp.on = true;
 				ParkourBot.BOT.warp.sender = cmd -> warpCalls.incrementAndGet();
 			});
+			if (System.getenv("PK_TOTEM") != null) {
+				totemTest(ctx, server);
+				totemLagTest(ctx, server, 5);
+				totemLagTest(ctx, server, 2);
+				System.out.println("[PK-TEST] ==================== PARKOUR TEST REPORT ====================");
+				for (String r : report) System.out.println("[PK-TEST] " + r);
+				return;
+			}
 			if (System.getenv("PK_NEW") != null) {
 				report.addAll(AdScheduleCheck.run());
 				totemTest(ctx, server);
+				totemLagTest(ctx, server, 5);
+				totemLagTest(ctx, server, 2);
 				adReplyTest(ctx, server);
 				adTest(ctx, server);
 				System.out.println("[PK-TEST] ==================== PARKOUR TEST REPORT ====================");
@@ -89,6 +99,24 @@ public class ParkourClientTest implements FabricClientGameTest {
 				for (String r : report) System.out.println("[PK-TEST] " + r);
 				return;
 			}
+			if (System.getenv("PK_CROWD") != null) {
+				ctx.runOnClient(mc -> { ParkourBot.BOT.rewardEvery = 0; ParkourBot.BOT.rewardCap = 0; });
+				String[] a = System.getenv("PK_CROWD").split(",");          // blocks, first seed, runs, other players, lag 0/1
+				for (int i = 0; i < Integer.parseInt(a[2]); i++)
+					crowd(ctx, server, Integer.parseInt(a[0]), Integer.parseInt(a[1]) + i, Integer.parseInt(a[3]), a[4].equals("1"), i);
+				if (System.getenv("PK_HARD") == null) {
+					System.out.println("[PK-TEST] ==================== PARKOUR TEST REPORT ====================");
+					for (String r : report) System.out.println("[PK-TEST] " + r);
+					return;
+				}
+			}
+			if (System.getenv("PK_HARD") != null) {
+				int ways = Integer.parseInt(System.getenv("PK_HARD"));                // how many of the 8 directions
+				for (int m = 0; m < 4; m++) for (int side : new int[]{2, -2}) if (ways-- > 0) { hard(ctx, server, m, side); report.add("   " + ctx.computeOnClient(mc -> ParkourBot.BOT.lastHard)); }
+				System.out.println("[PK-TEST] ==================== PARKOUR TEST REPORT ====================");
+				for (String r : report) System.out.println("[PK-TEST] " + r);
+				return;
+			}
 			if (System.getenv("PK_AHEAD") != null) {
 				// like the real server: K blocks visible ahead, random layout (the next block isn't always the closest)
 				ctx.runOnClient(mc -> { ParkourBot.BOT.rewardEvery = 0; ParkourBot.BOT.rewardCap = 0; });
@@ -120,6 +148,8 @@ public class ParkourClientTest implements FabricClientGameTest {
 			if (System.getenv("PK_ONLY") == null) {
 				report.addAll(AdScheduleCheck.run());
 				totemTest(ctx, server);
+				totemLagTest(ctx, server, 5);
+				totemLagTest(ctx, server, 2);
 				adReplyTest(ctx, server);
 				adTest(ctx, server);
 			}
@@ -424,6 +454,47 @@ public class ParkourClientTest implements FabricClientGameTest {
 		return ctx.computeOnClient(mc -> mc.player.getOffhandItem().getItem().toString().replace("minecraft:", ""));
 	}
 
+	private static boolean serverTotem(TestServerContext server) {
+		return server.computeOnServer(srv -> srv.getPlayerList().getPlayers().get(0).getOffhandItem().is(net.minecraft.world.item.Items.TOTEM_OF_UNDYING));
+	}
+
+	/**
+	 * A slow connection: the click that puts the next totem in is still on its way when an older inventory (offhand
+	 * empty) comes in. Once the click arrives the totem must stay in the offhand on the SERVER, that's what saves you.
+	 */
+	private void totemLagTest(ClientGameTestContext ctx, TestServerContext server, int totems) {
+		server.runCommand("clear @a");
+		server.runCommand("effect clear @a resistance");
+		BlockPos S = origin.offset(-300, 0, 300);
+		server.runOnServer(srv -> srv.overworld().setBlockAndUpdate(S, Blocks.STONE.defaultBlockState()));
+		server.runCommand(String.format("tp @a %.1f %d %.1f", S.getX() + 0.5, S.getY() + 1, S.getZ() + 0.5));
+		for (int i = 0; i < totems; i++) server.runCommand("item replace entity @a inventory." + (3 + i) + " with totem_of_undying");
+		ctx.waitTicks(10);
+		command(ctx, "autototem on");
+		ctx.waitTicks(30);
+		int empty = 0, rounds = 0, held = 0;
+		for (int left = totems - 1; left > 0; left--, rounds++) {
+			server.runOnServer(srv -> LateClicks.hold = true);
+			server.runCommand("damage @p 1000 minecraft:magic");
+			ctx.waitTicks(4);
+			server.runOnServer(srv -> srv.getPlayerList().getPlayers().get(0).inventoryMenu.sendAllDataToRemote());
+			ctx.waitTicks(3);
+			held += server.computeOnServer(srv -> LateClicks.release());
+			for (int t = 0; t < 60; t++) {
+				ctx.waitTick();
+				if (!serverTotem(server)) empty++;
+			}
+		}
+		boolean alive = server.computeOnServer(srv -> srv.getPlayerList().getPlayers().get(0).isAlive());
+		command(ctx, "autototem off");
+		result("AUTO TOTEM WITH LAG, " + totems + " totems", held == rounds && empty == 0 && alive,
+				rounds + " times, " + held + " late clicks, " + empty + " ticks without a totem after it arrived, alive " + alive);
+		server.runCommand("clear @a");
+		server.runCommand("effect give @a resistance infinite 255 true");
+		server.runCommand("effect give @a saturation infinite 255 true");
+		server.runOnServer(srv -> srv.overworld().setBlockAndUpdate(S, Blocks.AIR.defaultBlockState()));
+	}
+
 	/** Really dies 4 times with 4 totems (one of them in the hotbar), then runs out, then /autototem off. */
 	private void totemTest(ClientGameTestContext ctx, TestServerContext server) {
 		server.runCommand("clear @a");
@@ -693,6 +764,202 @@ public class ParkourClientTest implements FabricClientGameTest {
 		report.add(String.format("AHEAD k=%d: %s %d/%d blocks in %.1fs (%.2f blocks/s, %d turbo chains, spawn order used %d times)%s", k, made >= goal ? "PASS" : "FAIL", made, goal,
 				t / 20.0, made / (t / 20.0), chains, queue, fail != null ? " - " + fail : ""));
 		System.out.println("[PK-TEST] " + report.get(report.size() - 1));
+	}
+
+	/** The jumps MinePeak really makes, from recordings: {forward, side, up, how often}. */
+	private static final int[][] SHAPES = {{2, 1, 1, 30}, {4, 1, 0, 29}, {3, 0, 1, 25}, {3, 1, 0, 24}, {2, 0, 1, 23}, {4, 0, -1, 22}, {4, 0, 0, 18}, {3, 0, 0, 17},
+			{4, 1, -1, 16}, {3, 1, -1, 14}, {3, 0, -1, 10}, {3, 1, 1, 9}, {3, 2, -1, 8}, {4, 2, -1, 7}, {4, 2, 0, 7}, {3, 2, 1, 5}, {2, 2, 1, 3}, {4, 2, 1, 2}};
+
+	/** Somebody's course: the current block first, then the ones ahead. */
+	private static final class Line {
+		final java.util.ArrayDeque<BlockPos> blocks = new java.util.ArrayDeque<>();
+		int heading;
+		BlockPos behind;
+		int nextMove;
+	}
+
+	private BlockPos jumpFrom(Random r, Line l, java.util.Collection<BlockPos> taken, int minY, int maxY) {
+		BlockPos last = l.blocks.peekLast();
+		for (int tries = 0; tries < 300; tries++) {
+			if (r.nextInt(12) == 0) l.heading = (l.heading + (r.nextBoolean() ? 1 : 3)) % 4;
+			int n = r.nextInt(269), k = 0;
+			while (n >= SHAPES[k][3]) n -= SHAPES[k++][3];
+			int f = SHAPES[k][0], side = r.nextBoolean() ? SHAPES[k][1] : -SHAPES[k][1], dy = SHAPES[k][2], h = l.heading;
+			if (last.getY() + dy < minY || last.getY() + dy > maxY) continue;
+			BlockPos c = last.offset(h == 0 ? f : h == 2 ? -f : side, dy, h == 1 ? f : h == 3 ? -f : side);
+			boolean ok = true;
+			for (BlockPos o : taken)
+				if (Math.abs(o.getX() - c.getX()) <= 1 && Math.abs(o.getZ() - c.getZ()) <= 1 && Math.abs(o.getY() - c.getY()) <= 4) { ok = false; break; }
+			if (ok) return c;
+		}
+		return null;
+	}
+
+	/**
+	 * MinePeak as recorded: 4 blocks ahead; a few ticks after a landing the server removes the block behind and adds one
+	 * at the end. Other players run their own courses right through ours. With lag, the server stops for 1 to 3 s now and
+	 * then and gets all our moves at once afterwards: more than 9 blocks in one go counts as teleporting.
+	 */
+	private void crowd(ClientGameTestContext ctx, TestServerContext server, int goal, long seed, int others, boolean lag, int place) {
+		Random r = new Random(seed);
+		BlockPos start = origin.offset(-900, 0, -900 + 300 * place);
+		int minY = origin.getY() - 12, maxY = origin.getY() + 12;
+		Line me = new Line();
+		me.blocks.add(start);
+		List<Line> them = new ArrayList<>();
+		java.util.function.Supplier<List<BlockPos>> taken = () -> {
+			List<BlockPos> all = new ArrayList<>(me.blocks);
+			if (me.behind != null) all.add(me.behind);
+			for (Line l : them) { all.addAll(l.blocks); if (l.behind != null) all.add(l.behind); }
+			return all;
+		};
+		for (int i = 0; i < 4; i++) me.blocks.add(jumpFrom(r, me, taken.get(), minY, maxY));
+		List<BlockPos> put = new ArrayList<>(me.blocks), gone = new ArrayList<>();
+		java.util.function.Consumer<ClientGameTestContext> send = c -> {
+			List<BlockPos> a = List.copyOf(gone), b = List.copyOf(put);
+			gone.clear();
+			put.clear();
+			if (a.isEmpty() && b.isEmpty()) return;
+			server.runOnServer(srv -> {
+				for (BlockPos x : a) srv.overworld().setBlockAndUpdate(x, Blocks.AIR.defaultBlockState());
+				for (BlockPos x : b) srv.overworld().setBlockAndUpdate(x, COLORS[Math.floorMod(x.hashCode(), COLORS.length)].defaultBlockState());
+			});
+		};
+		send.accept(ctx);
+		server.runCommand(String.format("tp @a %.1f %d %.1f -90 20", start.getX() + 0.5, start.getY() + 1, start.getZ() + 0.5));
+		ctx.waitTicks(30);
+		ctx.runOnClient(mc -> { ParkourBot.BOT.setEnabled(true); });
+		final long t0 = System.currentTimeMillis();
+		int crowded = 0;
+		int made = 0, t = 0, lastLand = 0, stallUntil = -1, nextStall = lag ? 200 + r.nextInt(300) : Integer.MAX_VALUE, stalls = 0;
+		Vec3 stallPos = null;
+		String fail = null;
+		java.util.ArrayDeque<Integer> react = new java.util.ArrayDeque<>();   // ticks at which the server reacts to our landings
+		int serverAt = 0, at = 0;                                              // landings the server knows about / really made
+		List<BlockPos> path = new ArrayList<>(me.blocks);
+		while (made < goal && fail == null) {
+			ctx.waitTick();
+			t++;
+			Vec3 pos = ctx.computeOnClient(mc -> mc.player.position());
+			boolean ground = ctx.computeOnClient(mc -> mc.player.onGround());
+			for (Line l : them) for (BlockPos b : l.blocks) if (Math.abs(b.getX() - pos.x) <= 6 && Math.abs(b.getZ() - pos.z) <= 6 && Math.abs(b.getY() - pos.y) <= 5) { crowded++; break; }
+			// where are we on our own course?
+			if (ground) {
+				for (int i = at + 1; i < path.size(); i++) {
+					if (on(pos, path.get(i))) {
+						if (i > at + 1) fail = "SKIPPED a block of its own";
+						at = i;
+						made++;
+						lastLand = t;
+						react.add(t + 2 + r.nextInt(3));
+						break;
+					}
+				}
+				for (Line l : them) for (BlockPos b : l.blocks) if (on(pos, b) && !path.contains(b)) fail = "WRONG BLOCK: jumped onto another player's course";
+			}
+			BlockPos cur = path.get(at);
+			if (pos.y < cur.getY() - 4) fail = "FELL from " + cur.toShortString() + " going to " + (at + 1 < path.size() ? path.get(at + 1).subtract(cur).toShortString() : "?");
+			if (t - lastLand > 20 * 20) fail = "stuck 20 s";
+			if (t - lastLand > 25 && t % 20 == 0) {              // the overloaded test server sometimes never sends a block: send them again
+				List<BlockPos> again = List.copyOf(path.subList(at, path.size()));
+				server.runOnServer(srv -> { for (BlockPos b : again) srv.overworld().getChunkSource().blockChanged(b); });
+			}
+			if (t - lastLand > 60 && ctx.computeOnClient(mc -> ParkourBot.BOT.status()).startsWith("warping")) {
+				// which of our blocks are really there, for the server and for us?
+				List<BlockPos> ahead = List.copyOf(path.subList(at, path.size()));
+				String mine = ctx.computeOnClient(mc -> ahead.stream().map(b -> b.toShortString() + (mc.level.getBlockState(b).isAir() ? " AIR" : " ok")).toList().toString());
+				String real = server.computeOnServer(srv -> ahead.stream().map(b -> srv.overworld().getBlockState(b).isAir() ? "AIR" : "ok").toList().toString());
+				System.out.println("[PK-CROWD] gave up at " + pos + ", landing " + at + ", server knows " + serverAt + ", client " + mine + ", server " + real);
+				fail = "gave up waiting for the next block";
+			}
+			if (fail != null) break;
+			if (t % 400 == 0) {
+				final String at0 = "crowd seed " + seed + " t=" + t + " made=" + made + " after " + (System.currentTimeMillis() - t0) / 1000 + " real s, stalls " + stalls + " | ";
+				System.out.println("[PK-CROWD] " + at0 + ctx.computeOnClient(mc -> ParkourBot.BOT.status()));
+			}
+			// the server's side
+			if (t >= nextStall) {
+				stallUntil = t + 20 + r.nextInt(41);
+				nextStall = stallUntil + 200 + r.nextInt(300);
+				stallPos = pos;
+				stalls++;
+			}
+			if (stallUntil >= 0) {
+				if (t < stallUntil) continue;
+				stallUntil = -1;
+				if (Math.hypot(pos.x - stallPos.x, pos.z - stallPos.z) > 9) { fail = "LAG: moved " + Math.round(Math.hypot(pos.x - stallPos.x, pos.z - stallPos.z)) + " blocks while the server was stuck"; break; }
+			}
+			while (!react.isEmpty() && react.peekFirst() <= t) {
+				react.pollFirst();
+				if (serverAt < at) {
+					serverAt++;
+					BlockPos old = path.get(serverAt - 1);
+					gone.add(old);
+					me.blocks.remove(old);
+					BlockPos nb = jumpFrom(r, me, taken.get(), minY, maxY);
+					if (nb == null) { fail = "generator boxed in"; break; }
+					me.blocks.addLast(nb);
+					path.add(nb);
+					put.add(nb);
+				}
+			}
+			// the others: one jump every 12-15 ticks, starting again near us when they are far off
+			while (them.size() < others) { Line l = new Line(); them.add(l); }
+			for (Line l : them) {
+				boolean far = !l.blocks.isEmpty() && l.blocks.peekFirst().distSqr(cur) > 24 * 24;
+				if (l.blocks.isEmpty() && t < l.nextMove) continue;
+				if (l.blocks.isEmpty() || far) {
+					gone.addAll(l.blocks);
+					if (l.behind != null) gone.add(l.behind);
+					l.blocks.clear();
+					l.behind = null;
+					if (far) { l.nextMove = t + 60 + r.nextInt(300); continue; }
+					BlockPos s = path.get(path.size() - 1).offset(r.nextInt(17) - 8, r.nextInt(5) - 2, r.nextInt(17) - 8);
+					boolean ok = true;
+					for (BlockPos o : taken.get()) if (Math.abs(o.getX() - s.getX()) <= 1 && Math.abs(o.getZ() - s.getZ()) <= 1) { ok = false; break; }
+					if (!ok) continue;
+					l.heading = r.nextInt(4);
+					l.blocks.add(s);
+					for (int i = 0; i < 4; i++) { BlockPos n = jumpFrom(r, l, taken.get(), minY - 6, maxY + 6); if (n == null) break; l.blocks.add(n); }
+					put.addAll(l.blocks);
+					l.nextMove = t + 12 + r.nextInt(4);
+				} else if (t >= l.nextMove && l.blocks.size() > 1) {
+					l.nextMove = t + 12 + r.nextInt(4);
+					if (l.behind != null) gone.add(l.behind);
+					l.behind = null;
+					gone.add(l.blocks.pollFirst());
+					BlockPos n = jumpFrom(r, l, taken.get(), minY - 6, maxY + 6);
+					if (n != null) { l.blocks.addLast(n); put.add(n); }
+				}
+			}
+			send.accept(ctx);
+		}
+		if (fail != null) {
+			final String why = fail;
+			ctx.runOnClient(mc -> ParkourBot.BOT.saveBlackbox("test: " + why));
+		}
+		ctx.runOnClient(mc -> ParkourBot.BOT.setEnabled(false));
+		result("CROWD seed " + seed, made >= goal, String.format("%d/%d blocks in %.0fs (%.0f a minute), others near %d%% of the time, %d server stalls%s", made, goal, t / 20.0, made / (t / 1200.0), 100 * crowded / t, stalls, fail == null ? "" : " - " + fail));
+		gone.addAll(taken.get());
+		send.accept(ctx);
+		ctx.waitTicks(5);
+	}
+
+	private static boolean on(Vec3 pos, BlockPos b) {
+		return Math.abs(pos.y - (b.getY() + 1)) < 0.01 && pos.x > b.getX() - 0.3 && pos.x < b.getX() + 1.3 && pos.z > b.getZ() - 0.3 && pos.z < b.getZ() + 1.3;
+	}
+
+	/** The jump that ended the runs at 1561 and 1575 blocks: 4 across, 2 to the side, 1 up, coming from a normal jump. */
+	private void hard(ClientGameTestContext ctx, TestServerContext server, int heading, int side) {
+		int[][] flat = {{3, 0, 0}, {4, side, 1}, {3, 0, 1}, {2, 0, 0}, {4, side, 1}, {3, 0, 0}};
+		List<int[]> jumps = new ArrayList<>();
+		for (int[] j : flat) jumps.add(switch (heading) {
+			case 0 -> new int[]{j[0], j[2], j[1]};
+			case 1 -> new int[]{j[1], j[2], j[0]};
+			case 2 -> new int[]{-j[0], j[2], j[1]};
+			default -> new int[]{j[1], j[2], -j[0]};
+		});
+		run(ctx, server, "HARD JUMP way " + heading + " side " + side, jumps, false, 0);
 	}
 
 	/** Random course with jumps a player can make (late = standing starts, so a bit shorter). */

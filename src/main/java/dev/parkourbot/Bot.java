@@ -86,11 +86,16 @@ public final class Bot {
 	/** The server stops paying at this streak: warp and start over the moment we reach it. 0 = off. */
 	public int rewardCap = 2000;
 	private String pending;              // a server message told us to start over (lost / reached the cap)
+	public int hardJumps;                // jumps that needed a careful start (for /parkour stats)
+	public String lastHard = "";
 	public int losses;                   // "You lost" messages (for /parkour stats)
 
 	// Spawn order: on infinite-parkour servers the next block is the one that appeared first, not always the closest.
 	private final java.util.Map<BlockPos, Long> born = new java.util.HashMap<>();   // block -> tick we saw it appear
-	private it.unimi.dsi.fastutil.longs.LongOpenHashSet airSeen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+	/** Which blocks are ours and not another player's, and whether the server keeps up with us. */
+	final Course course = new Course();
+	private int nothingOfOurs;           // ticks on this block without seeing a next block of our own
+	private final StringBuilder news = new StringBuilder();   // blocks placed/removed this tick, for the black box
 	private long botTick;                // ticks the bot has run (clock for "born")
 	private long landTick;               // botTick when we landed on the current block
 	public int queueOrder;               // times spawn order picked a block other than the closest
@@ -143,36 +148,29 @@ public final class Bot {
 		pending = null;
 		ads.cancel();
 		born.clear();
-		airSeen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+		course.reset();
+		cornerTries = 0;
+		script = null;
+		wantScript = false;
+		nothingOfOurs = 0;
 		landTick = 0;
 	}
 
-	/**
-	 * Watch the area for blocks that appear (were air last tick, aren't now). Blocks already there when we
-	 * first looked, or that just came into range or loaded, get no time: only blocks we saw spawn are ordered.
-	 */
-	private void watchSpawns(Level level, LocalPlayer p) {
-		BlockPos c = p.blockPosition();
-		it.unimi.dsi.fastutil.longs.LongOpenHashSet air = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(16384);
-		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
-		for (int dx = -14; dx <= 14; dx++) {
-			for (int dz = -14; dz <= 14; dz++) {
-				int x = c.getX() + dx, z = c.getZ() + dz;
-				if (!level.hasChunk(x >> 4, z >> 4)) continue;
-				for (int dy = -10; dy <= 4; dy++) {
-					m.set(x, c.getY() + dy, z);
-					long key = m.asLong();
-					if (level.getBlockState(m).isAir()) {
-						air.add(key);
-						if (!born.isEmpty()) born.remove(m);
-					} else if (airSeen.contains(key) && !born.containsKey(m)) {
-						born.put(m.immutable(), botTick);
-					}
-				}
-			}
+	/** The server changed a block. Only blocks we see appear get a time: ones that were already there are not ordered. */
+	public void onBlock(BlockPos pos, BlockState before, BlockState now) {
+		LocalPlayer p = mc.player;
+		if (!enabled || p == null || before.isAir() == now.isAir() || pos.distSqr(p.blockPosition()) > 40 * 40) return;
+		BlockPos b = pos.immutable();
+		if (now.isAir()) {
+			born.remove(b);
+			course.vanished(b, botTick);
+		} else {
+			born.put(b, botTick);
+			course.appeared(b, botTick);
+			if (born.size() > 512) born.entrySet().removeIf(e -> botTick - e.getValue() > 600);
 		}
-		airSeen = air;
-		if (born.size() > 512) born.entrySet().removeIf(e -> botTick - e.getValue() > 600);
+		if (news.length() < 400) news.append(now.isAir() ? " -" : " +").append(s(b))
+				.append(now.isAir() ? "" : ":" + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(now.getBlock()).getPath());
 	}
 
 	/** A chat message from the server. */
@@ -222,7 +220,8 @@ public final class Bot {
 				"t=%d pos=%.3f,%.3f,%.3f v=%.3f,%.3f,%.3f ground=%s food=%d | on=%s target=%s cand=%s(%d) pre=%s(%d) chainLanding=%s queue=%d | in[%s] | %s | %s",
 				ticksRun, p.getX(), p.getY(), p.getZ(), v.x, v.y, v.z, p.onGround(), p.getFoodData().getFoodLevel(),
 				s(current), s(target), s(candidate), stableTicks, s(preCandidate), preStable, turboLanding, queueOrder, lastInput, status,
-				ticksRun % 5 == 0 ? "near: " + lastScan : "");
+				(ticksRun % 5 == 0 ? "near: " + lastScan : "") + (news.isEmpty() ? "" : " news:" + news));
+		news.setLength(0);
 		blackbox.addLast(line);
 		while (blackbox.size() > 200) blackbox.removeFirst();
 	}
@@ -287,6 +286,7 @@ public final class Bot {
 		lastPitch = p.getXRot();
 		steered = true;
 		botTick++;
+		course.tick(botTick);
 
 		if (warp.on && !stopping) {
 			// Died: respawn, then warp back to the start.
@@ -377,6 +377,8 @@ public final class Bot {
 			if (support != null) {
 				boolean onTarget = target != null && targetPlatform.contains(support);
 				if (current == null || !platform.contains(support) || onTarget) {
+					if (onTarget) course.landed(current, support, botTick);
+					lastFrom = onTarget ? current : null;
 					if (current != null) {
 						Vec3 d = Vec3.atCenterOf(support).subtract(Vec3.atCenterOf(current));
 						if (d.horizontalDistanceSqr() > 0.01) travelDir = new Vec3(d.x, 0, d.z).normalize();
@@ -393,6 +395,11 @@ public final class Bot {
 					}
 					current = support;
 					landTick = botTick;
+					cornerTries = 0;
+					blockedTicks = 0;
+					script = null;
+					wantScript = false;
+					nothingOfOurs = 0;
 					platform = platformOf(level, support);
 					visited.addAll(platform);
 					target = null;
@@ -415,7 +422,20 @@ public final class Bot {
 			}
 		}
 
-		watchSpawns(level, p);
+		// The server hasn't noticed our last landing yet (lag): wait here. Jumping on would reach it all at once later,
+		// look like teleporting and end the run.
+		if (current != null && p.onGround() && !jumpedLastTick && !stopping && course.serverBehind(botTick)) {
+			target = null;
+			candidate = null;
+			stableTicks = 0;
+			runupPoint = null;
+			runupDone = false;
+			turboLanding = false;
+			sinceLanding = 0;
+			status = "the server is lagging, waiting for it";
+			holdStill(level, p, now, consts, null);
+			return;
+		}
 
 		// Time for a clan message? Stop on this block, say it, stay a moment, then go on.
 		if (onCourse && p.onGround() && !jumpedLastTick && current != null && !stopping && !eat.active() && ads.wants()
@@ -464,6 +484,7 @@ public final class Bot {
 		// 2) Where to next? Watch for a moment: blocks can load late or out of order, and we always want the closest.
 		if (current != null && p.onGround() && !jumpedLastTick) {
 			BlockPos closest = findTarget(level, p, false, landTick);
+			if (closest == null) nothingOfOurs++;               // (starts over at the next landing)
 			noTargetTicks = closest == null ? noTargetTicks + 1 : 0;
 			if (closest == null || !closest.equals(candidate)) {
 				candidate = closest;
@@ -516,7 +537,10 @@ public final class Bot {
 			Set<BlockPos> savedPlat = platform;
 			current = target;
 			platform = targetPlatform;
+			BlockPos savedFrom = lastFrom;
+			lastFrom = savedCur;
 			BlockPos nc = findTarget(level, p, false, botTick);
+			lastFrom = savedFrom;
 			current = savedCur;
 			platform = savedPlat;
 			if (nc != null && nc.equals(preCandidate)) preStable++;
@@ -550,14 +574,71 @@ public final class Bot {
 		// Long jump from a standstill: first back up to the far side of the block for a run-up.
 		if (runupPoint != null && !runupDone && p.onGround()) {
 			Vec3 here = new Vec3(now.x, 0, now.z);
-			if (here.distanceTo(new Vec3(runupPoint.x, 0, runupPoint.z)) < 0.08 && Math.hypot(now.vx, now.vz) < 0.03) {
+			double off = here.distanceTo(new Vec3(runupPoint.x, 0, runupPoint.z));
+			boolean still = Math.hypot(now.vx, now.vz) < 0.03;
+			stillTicks = still ? stillTicks + 1 : 0;
+			// one step is about 0.2 blocks, so sometimes it can't get closer than that: good enough once it stands still
+			if (still && (off < 0.08 || stillTicks >= 6 && off < 0.3)) {
 				runupDone = true;
+				// not quite where we wanted to stand, and from here it won't work: work it out exactly
+				if (!wantScript && off >= 0.08 && cornerTries < 10 && bestRunScore(level, p, now, consts) < 0.1) wantScript = true;
 			} else {
 				status = "backing up for a run-up";
 				holdStill(level, p, now, consts, runupPoint);
 				return;
 			}
 		}
+
+		// Another player's block in the way? Theirs go away again when they move on.
+		if (p.onGround() && blocked && course.knowsShape() && blockedTicks < 300) {
+			blockedTicks++;
+			blocked = false;
+			target = null;
+			stableTicks = 0;
+			runupPoint = null;
+			runupDone = false;
+			wantScript = false;
+			status = "another player's block is in the way, waiting";
+			holdStill(level, p, now, consts, null);
+			return;
+		}
+
+		// The exact jump: stand in the corner, work it out from precisely where we stand, then follow it.
+		if (wantScript && runupDone && p.onGround()) {
+			wantScript = false;
+			cornerTries++;
+			script = searchScript(level, p, now, consts);
+			if (script == null) {                       // not from this spot: come at the corner again
+				target = null;
+				stableTicks = 0;
+				status = "no way across from this spot";
+				holdStill(level, p, now, consts, null);
+				return;
+			}
+		}
+		if (script != null && target.equals(script.to) && current.equals(script.from)) {
+			// (compare with the plan: something may have pushed us)
+			double off = script.expected == null ? 0 : Math.hypot(script.expected.x - now.x, script.expected.z - now.z);
+			Sim.Input in = off > 0.02 && p.onGround() ? null : script.next();
+			if (in == null && p.onGround()) {
+				script = null;
+				target = null;
+				stableTicks = 0;
+				status = String.format(java.util.Locale.ROOT, "careful jump went %.3f off, again", off);
+				holdStill(level, p, now, consts, null);
+				return;
+			}
+			if (in != null) {
+				script.expected = now.copy();
+				Sim.step(script.expected, in, level, p, consts);
+				status = String.format(java.util.Locale.ROOT, "careful jump, step %d of %d (%.4f off)", script.at, script.run + 1, off);
+				apply(p, in);
+				jumpedLastTick = in.jump();
+				if (in.jump()) jumps++;
+				return;
+			}
+		}
+		script = null;
 
 		// 3) Plan this tick
 		Sim.Input in = p.onGround() && !jumpedLastTick ? planGround(level, p, now, consts) : planAir(level, p, now, consts);
@@ -609,7 +690,7 @@ public final class Bot {
 					Sim.step(b, new Sim.Input(yaw, k == 0 ? -1 : 0, false, false), level, p, c);
 					stays = b.onGround && supportedBy(level, b, platform);
 				}
-				if (stays) {
+				if (stays && cornerTries < 10) {
 					if (!current.equals(refusedOn)) {
 						refusedOn = current;
 						ParkourBot.say("§eSkipped a jump that would miss§r" + (c.canSprint ? "" : " (too hungry to sprint)") + ", trying again.");
@@ -646,6 +727,25 @@ public final class Bot {
 			status = "jump! score " + fmt(jumpNow.score);
 			aim = jumpNow.aim;
 			return jumpNow.first;
+		}
+		// One more step would spoil it: take this one.
+		if (jumpNow.score > 0 && jumpLater.score < 0.1 && jumpNow.score > jumpLater.score) {
+			status = "jump! score " + fmt(jumpNow.score);
+			aim = jumpNow.aim;
+			return jumpNow.first;
+		}
+		// Last moment to stop, and nothing further along this run-up lands: don't go over the edge.
+		if (jumpNow.score < 0 && jumpLater.score < 0 && cornerTries < 10 && platform.size() == 1) {
+			float yaw = yawTo(now, tc);
+			if (!canBrake(level, p, next, c, yaw) && canBrake(level, p, now, c, yaw) && bestRunScore(level, p, now, c) < 0) {
+				cornerTries++;
+				status = "won't jump: it would miss";
+				target = null;
+				stableTicks = 0;
+				runupPoint = null;
+				runupDone = false;
+				return new Sim.Input(yaw, -1, false, false);
+			}
 		}
 		status = "run-up (" + fmt(jumpNow.score) + " -> " + fmt(jumpLater.score) + ")";
 		return run;
@@ -823,6 +923,9 @@ public final class Bot {
 	private void planRunup(Level level, LocalPlayer p, Sim.State now, Sim.Consts c) {
 		runupPoint = null;
 		runupDone = false;
+		script = null;
+		wantScript = false;
+		blocked = false;
 		if (platform.size() > 1) return;               // big platforms: plenty of room already
 		if (bestRunScore(level, p, now, c) >= 0.3) return;
 		Vec3 tc = targetCenter();
@@ -834,7 +937,137 @@ public final class Bot {
 		Vec3 pt = new Vec3(mid.x + away.x * Math.min(reach, 0.7), now.y, mid.z + away.z * Math.min(reach, 0.7));
 		Sim.State test = now.copy();
 		test.x = pt.x; test.z = pt.z; test.vx = 0; test.vz = 0;
-		if (bestRunScore(level, p, test, c) > bestRunScore(level, p, now, c) + 0.02) runupPoint = pt;
+		double here = bestRunScore(level, p, now, c), best = bestRunScore(level, p, test, c);
+		if (best > here + 0.02) runupPoint = pt;
+		best = Math.max(best, here);
+		if (best >= 0.1) return;
+		if (inTheWay(level) && course.knowsShape() && blockedTicks < 300) {
+			blocked = true;
+			runupPoint = null;
+			return;
+		}
+		// A hard one: try every corner and side of the block to start from.
+		hardJumps++;
+		for (int i = 0; i < 16; i++) {
+			double a = i * Math.PI / 8, ox = Math.cos(a), oz = Math.sin(a), k = 0.74 / Math.max(Math.abs(ox), Math.abs(oz));
+			if (ox * away.x + oz * away.z < -0.1) continue;       // not the side we jump off from
+			test = now.copy();
+			test.x = mid.x + ox * k; test.z = mid.z + oz * k; test.vx = 0; test.vz = 0;
+			double sc = bestRunScore(level, p, test, c);
+			if (sc > best + 0.02) {
+				best = sc;
+				runupPoint = new Vec3(test.x, now.y, test.z);
+				if (best >= 0.3) break;
+			}
+		}
+		if (best < 0.1 && cornerTries < 10) {
+			runupPoint = cornerFor(now.y);
+			wantScript = true;
+		}
+		lastHard = String.format(java.util.Locale.ROOT, "%s -> %s best %.2f from %s", s(current), s(target), best, runupPoint == null ? "here" : String.format(java.util.Locale.ROOT, "%.2f,%.2f", runupPoint.x - mid.x, runupPoint.z - mid.z));
+	}
+
+	/** A worked-out jump for when running straight at the target can't make it: every input up to mid-air is fixed. */
+	private static final class Script {
+		BlockPos from, to;
+		int walk, run, steer, at;                 // ticks walking, ticks until the jump, ticks of fixed steering, now
+		float firstYaw, runYaw, jumpYaw, airYaw;
+		Sim.State expected;                        // where the plan says we are after the last step
+		Sim.Input next() {
+			int k = at++;
+			if (k < run) return new Sim.Input(k == 0 ? firstYaw : runYaw, 1, k >= walk, false);
+			if (k == run) return new Sim.Input(jumpYaw, 1, true, true);
+			return k <= run + steer ? new Sim.Input(airYaw, 1, true, false) : null;
+		}
+	}
+
+	private Script script;
+	private boolean wantScript;
+	private int stillTicks;
+	private int cornerTries;                      // on this block
+	private int blockedTicks;                     // waited this long on this block for someone's block to go
+	private boolean blocked;
+
+	/** Is there a block in the air between us and the target? */
+	private boolean inTheWay(Level level) {
+		int y0 = Math.min(current.getY(), target.getY()) + 1, y1 = Math.max(current.getY(), target.getY()) + 4;
+		Vec3 a = Vec3.atCenterOf(current), b = Vec3.atCenterOf(target);
+		double len = Math.hypot(b.x - a.x, b.z - a.z);
+		for (int x = Math.min(current.getX(), target.getX()) - 1; x <= Math.max(current.getX(), target.getX()) + 1; x++)
+			for (int z = Math.min(current.getZ(), target.getZ()) - 1; z <= Math.max(current.getZ(), target.getZ()) + 1; z++) {
+				double px = x + 0.5 - a.x, pz = z + 0.5 - a.z;
+				if (Math.abs(px * (b.z - a.z) - pz * (b.x - a.x)) / Math.max(len, 1e-6) > 1.3) continue;
+				for (int y = y0; y <= y1; y++) {
+					BlockPos q = new BlockPos(x, y, z);
+					if (!q.equals(target) && !q.equals(current) && !level.getBlockState(q).getCollisionShape(level, q).isEmpty()) return true;
+				}
+			}
+		return false;
+	}
+
+	/** If we let go now, do we stay on the block? */
+	private boolean canBrake(Level level, LocalPlayer p, Sim.State from, Sim.Consts c, float yaw) {
+		Sim.State b = from.copy();
+		for (int k = 0; k < 8; k++) {
+			Sim.step(b, new Sim.Input(yaw, k == 0 ? -1 : 0, false, false), level, p, c);
+			if (!b.onGround || !supportedBy(level, b, platform)) return false;
+		}
+		return true;
+	}
+
+	/** Where to stand for it: the far end along the long way, the near side along the short way. */
+	private Vec3 cornerFor(double y) {
+		Vec3 mid = Vec3.atCenterOf(current);
+		int dx = target.getX() - current.getX(), dz = target.getZ() - current.getZ();
+		boolean alongX = Math.abs(dx) >= Math.abs(dz);
+		double lng = -0.74, sde = 0.74;
+		return new Vec3(mid.x + Integer.signum(dx) * (alongX ? lng : sde), y, mid.z + Integer.signum(dz) * (alongX ? sde : lng));
+	}
+
+	/** Try run-ups along the block with different walking starts, jump ticks and turns; keep the safest landing. */
+	private Script searchScript(Level level, LocalPlayer p, Sim.State now, Sim.Consts c) {
+		int dx = target.getX() - current.getX(), dz = target.getZ() - current.getZ();
+		boolean alongX = Math.abs(dx) >= Math.abs(dz);
+		float along = alongX ? (dx > 0 ? -90 : 90) : (dz > 0 ? 0 : 180);
+		// which way turning toward the target goes from there
+		float turn = Mth.wrapDegrees((float) (Mth.atan2(dz, dx) * 180 / Math.PI) - 90f - along) >= 0 ? 1 : -1;
+		double floor = Math.min(target.getY(), current.getY()) - 0.5, best = 0.03;
+		Script out = null;
+		Vec3 keep = aim;
+		aim = Vec3.ZERO;
+		// The jump has to start within a few hundredths of the edge. A first step at an angle shifts where the steps end
+		// without costing speed later, so together with walking the first steps this finds the right spot from anywhere.
+		for (int walk = 0; walk <= 5; walk++) for (float fy : new float[]{0, 15, -15, 24, -24, 32, -32, 39, -39, 45, -45, 52, -52}) {
+			Sim.State g = now.copy();
+			for (int run = 0; run <= 18; run++) {
+				Sim.State n = g.copy();
+				Sim.step(n, new Sim.Input(run == 0 ? along + fy : along, 1, run >= walk, false), level, p, c);
+				boolean last = !n.onGround || !supportedBy(level, n, platform);
+				if (last && run > walk) for (float jy : new float[]{0, 4, 8, 12, 16, 20, 26}) {
+					Sim.State j = g.copy();
+					Sim.step(j, new Sim.Input(along + turn * jy, 1, true, true), level, p, c);
+					if (j.onGround) continue;
+					for (float ay : new float[]{0, 10, 20, 30}) for (int steer : new int[]{4, 8, 12}) {
+						Sim.State a = j.copy();
+						for (int t = 0; t < 20 && !a.onGround && a.y > floor; t++)
+							Sim.step(a, new Sim.Input(t < steer ? along + turn * ay : yawTo(a, targetCenter()), 1, true, false), level, p, c);
+						if (!a.onGround || !supportedBy(level, a, targetPlatform)) continue;
+						double in = inside(a);
+						if (in <= best) continue;
+						best = in;
+						out = new Script();
+						out.from = current; out.to = target;
+						out.walk = walk; out.run = run; out.steer = steer;
+						out.firstYaw = along + fy; out.runYaw = along; out.jumpYaw = along + turn * jy; out.airYaw = along + turn * ay;
+					}
+				}
+				if (last) break;
+				g = n;
+			}
+		}
+		aim = keep;
+		lastHard = String.format(java.util.Locale.ROOT, "%s -> %s corner jump %s", s(current), s(target), out == null ? "not found" : String.format(java.util.Locale.ROOT, "%.2f deep", best));
+		return out;
 	}
 
 	/** Best landing score if we run at the target from this state and jump at the best moment. */
@@ -949,6 +1182,22 @@ public final class Bot {
 			dir = new Vec3(look.x, 0, look.z);
 			dir = dir.lengthSqr() < 1e-4 ? new Vec3(0, 0, 1) : dir.normalize();
 		}
+		// Our own course, when we can tell it from the other players' ones.
+		BlockPos ours = course.next(current);
+		if (ours != null && !visited.contains(ours) && standable(level, ours)) return ours;
+		boolean picky = course.knowsShape() && nothingOfOurs < 60;
+		BlockPos goal = course.firstAhead(visited);
+		if (goal != null && nothingOfOurs < 60 && !course.atEnd(current)) {
+			BlockPos hop = course.exactly(course.hops(current, goal), lastFrom, current, goal, at -> stepsFrom(level, at));
+			if (hop != null && !visited.contains(hop) && standable(level, hop)) return hop;
+		}
+		if (picky) {
+			if (course.atEnd(current)) return null;             // ours is still coming, the others aren't it
+			if (goal != null && goal.closerThan(current, 18)) {
+				BlockPos hop = course.bridge(lastFrom, current, goal, at -> stepsFrom(level, at));
+				if (hop != null) return hop;
+			}
+		}
 		BlockPos best = null;
 		double bestScore = 1e9;
 		List<BlockPos> spawned = new ArrayList<>();
@@ -960,6 +1209,7 @@ public final class Bot {
 						if (dx * dx + dz * dz > R2) continue;
 						BlockPos b = base.offset(dx, dy, dz);
 						if (visited.contains(b) || platform.contains(b) || !standable(level, b)) continue;
+						if (picky && (course.isForeign(b) || !course.fits(lastFrom, current, b))) continue;
 						Long bb = born.get(b);
 						if (bb != null && bb < ref && botTick - bb < 400 && !spawned.contains(b)) spawned.add(b);
 						Vec3 to = Vec3.atCenterOf(b).subtract(from);
@@ -997,6 +1247,18 @@ public final class Bot {
 			}
 		}
 		return best;
+	}
+
+	private BlockPos lastFrom;           // the block before the current one
+
+	/** Blocks one jump of this course away that we haven't been on. */
+	private List<BlockPos> stepsFrom(Level level, BlockPos at) {
+		List<BlockPos> out = new ArrayList<>();
+		for (int dy = -4; dy <= 1; dy++) for (int dx = -5; dx <= 5; dx++) for (int dz = -5; dz <= 5; dz++) {
+			BlockPos b = at.offset(dx, dy, dz);
+			if (course.step(at, b) && !visited.contains(b) && standable(level, b)) out.add(b);
+		}
+		return out;
 	}
 
 	/** A block you can stand on: solid top and room for the player above it. */
@@ -1084,6 +1346,24 @@ public final class Bot {
 		return (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90f;
 	}
 
+	private Sim.Input pressed;               // what we want held down this tick
+
+	/** Right before the game reads the keys: opening a menu may have let go of them since the start of the tick. */
+	public void pressKeys() {
+		if (pressed != null && enabled) keys(pressed);
+	}
+
+	private void keys(Sim.Input in) {
+		var o = mc.options;
+		o.keyUp.setDown(in.forward() > 0);
+		o.keyDown.setDown(in.forward() < 0);
+		o.keyLeft.setDown(in.strafe() > 0);
+		o.keyRight.setDown(in.strafe() < 0);
+		o.keyShift.setDown(false);
+		o.keyJump.setDown(in.jump());
+		o.keySprint.setDown(in.sprint());
+	}
+
 	void apply(LocalPlayer p, Sim.Input in) {
 		lastInput = String.format(java.util.Locale.ROOT, "yaw=%.1f f=%d s=%d spr=%s jump=%s", in.yaw(), in.forward(), in.strafe(), in.sprint(), in.jump());
 		float yaw = Mth.wrapDegrees(in.yaw());
@@ -1092,11 +1372,8 @@ public final class Bot {
 		float y = old + Mth.wrapDegrees(yaw - old);
 		p.setYRot(y);
 		p.setYHeadRot(y);
-		var o = mc.options;
-		o.keyUp.setDown(in.forward() > 0);
-		o.keyDown.setDown(in.forward() < 0);
-		o.keyLeft.setDown(in.strafe() > 0);
-		o.keyRight.setDown(in.strafe() < 0);
+		pressed = in;
+		keys(in);
 		// pitch doesn't affect movement: ease it to look at the next block
 		BlockPos look = target != null ? target : candidate;
 		float wantPitch = 25f;
@@ -1107,9 +1384,6 @@ public final class Bot {
 		}
 		float pd = wantPitch - p.getXRot();
 		p.setXRot(p.getXRot() + Mth.clamp(pd * 0.25f, -8f, 8f));
-		o.keyShift.setDown(false);
-		o.keyJump.setDown(in.jump());
-		o.keySprint.setDown(in.sprint());
 		boolean canSprint = p.getFoodData().getFoodLevel() > 6 || p.getAbilities().mayfly;
 		p.setSprinting(in.sprint() && in.forward() > 0 && canSprint);
 	}
@@ -1120,6 +1394,7 @@ public final class Bot {
 	 */
 	public void afterTick() {
 		LocalPlayer p = mc.player;
+		pressed = null;
 		record(p);
 		if (!steered || p == null) return;
 		steered = false;

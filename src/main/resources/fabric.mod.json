@@ -12,6 +12,7 @@
   },
   "license": "MIT",
   "accessWidener": "parkourbot.accesswidener",
+  "mixins": ["parkourbot.mixins.json"],
   "environment": "client",
   "entrypoints": {
     "client": ["dev.parkourbot.ParkourBot"]

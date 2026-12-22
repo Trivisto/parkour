@@ -2,6 +2,11 @@
   "required": true,
   "package": "dev.parkourbot.test.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["HiddenWindowMixin"],
-  "injectors": { "defaultRequire": 1 }
+  "client": [
+    "HiddenWindowMixin",
+    "LateClickMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
 }

@@ -2,3 +2,4 @@ accessWidener v2 named
 accessible method net/minecraft/world/entity/Entity collide (Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;
 accessible field net/minecraft/world/entity/Entity onGround Z
 mutable field net/minecraft/world/entity/Entity onGround Z
+accessible field net/minecraft/world/inventory/AbstractContainerMenu stateId I

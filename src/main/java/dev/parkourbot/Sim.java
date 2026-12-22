@@ -19,11 +19,12 @@ public final class Sim {
 	public static final class State {
 		public double x, y, z, vx, vy, vz;
 		public boolean onGround, sprinting;
+		public boolean bumped;       // ran into the side of something last tick: the game stops the sprint for a tick
 
 		public State copy() {
 			State s = new State();
 			s.x = x; s.y = y; s.z = z; s.vx = vx; s.vy = vy; s.vz = vz;
-			s.onGround = onGround; s.sprinting = sprinting;
+			s.onGround = onGround; s.sprinting = sprinting; s.bumped = bumped;
 			return s;
 		}
 
@@ -68,6 +69,7 @@ public final class Sim {
 		s.vx = v.x; s.vy = v.y; s.vz = v.z;
 		s.onGround = p.onGround();
 		s.sprinting = p.isSprinting();
+		s.bumped = p.horizontalCollision && !p.minorHorizontalCollision;
 		return s;
 	}
 
@@ -78,7 +80,7 @@ public final class Sim {
 		if (Math.abs(s.vz) < 0.003) s.vz = 0;
 
 		// LocalPlayer sprint logic: needs forward input
-		s.sprinting = in.sprint() && in.forward() > 0 && c.canSprint;
+		s.sprinting = in.sprint() && in.forward() > 0 && c.canSprint && !s.bumped;
 		// LocalPlayer.modifyInput: scale by 0.98, then keep diagonal input inside the unit square
 		float ix = in.strafe() * 0.98f, iz = in.forward() * 0.98f;
 		float len = Mth.sqrt(ix * ix + iz * iz);
@@ -126,6 +128,7 @@ public final class Sim {
 		s.x += got.x; s.y += got.y; s.z += got.z;
 		boolean hitX = !Mth.equal(want.x, got.x), hitZ = !Mth.equal(want.z, got.z);
 		boolean hitY = want.y != got.y;
+		s.bumped = (hitX || hitZ) && !minorHit(in.yaw(), xxa, zza, got);
 		s.onGround = hitY && want.y < 0;
 		if (hitX) s.vx = 0;
 		if (hitZ) s.vz = 0;
@@ -136,6 +139,16 @@ public final class Sim {
 		s.vy = (s.vy - g) * 0.98f;
 		s.vx *= drag;
 		s.vz *= drag;
+	}
+
+	/** Entity.isHorizontalCollisionMinor: only brushed along it (within 8 degrees of where we push), the sprint goes on. */
+	private static boolean minorHit(float yaw, float xxa, float zza, Vec3 moved) {
+		float r = yaw * 0.017453292f;
+		double sin = Mth.sin(r), cos = Mth.cos(r);
+		double x = xxa * cos - zza * sin, z = zza * cos + xxa * sin;
+		double a = x * x + z * z, b = moved.x * moved.x + moved.z * moved.z;
+		if (a < 1.0E-5f || b < 1.0E-5f) return false;
+		return Math.acos((x * moved.x + z * moved.z) / Math.sqrt(a * b)) < 0.13962634f;
 	}
 
 	private static Vec3 collide(Entity player, Vec3 want, State s) {
