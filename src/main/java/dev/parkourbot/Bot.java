@@ -114,6 +114,7 @@ public final class Bot {
 		enabled = on;
 		warp.cancel();
 		if (on) warp.onCourse();             // a fresh start: forget earlier failed warps
+		resting = rests = 0;
 		reset();
 		if (!on) release();
 	}
@@ -288,6 +289,14 @@ public final class Bot {
 		botTick++;
 		course.tick(botTick);
 
+		if (resting > 0) {
+			status = "resting, trying again in " + resting / 20 + " s";
+			if (--resting == 0) {
+				warp.onCourse();
+				startWarp("trying again");
+			}
+			return;
+		}
 		if (warp.on && !stopping) {
 			// Died: respawn, then warp back to the start.
 			if (p.isDeadOrDying() || mc.screen instanceof net.minecraft.client.gui.screens.DeathScreen) {
@@ -391,6 +400,7 @@ public final class Bot {
 							lastCourseY = support.getY();
 							sinceReward++;
 							warp.onCourse();
+							rests = 0;
 						}
 					}
 					current = support;
@@ -584,8 +594,8 @@ public final class Bot {
 			// one step is about 0.2 blocks, so sometimes it can't get closer than that: good enough once it stands still
 			if (still && (off < 0.08 || stillTicks >= 6 && off < 0.3)) {
 				runupDone = true;
-				// not quite where we wanted to stand, and from here it won't work: work it out exactly
-				if (!wantScript && off >= 0.08 && cornerTries < 10 && botTick - landTick < 240 && bestRunScore(level, p, now, consts) < 0.1) wantScript = true;
+				// from where we really stand it won't work: work it out exactly
+				if (!wantScript && cornerTries < HARD_TRIES && botTick - landTick < HARD_TICKS && bestRunScore(level, p, now, consts) < 0.1) wantScript = true;
 			} else {
 				status = "backing up for a run-up";
 				holdStill(level, p, now, consts, runupPoint);
@@ -612,10 +622,20 @@ public final class Bot {
 			wantScript = false;
 			cornerTries++;
 			script = searchScript(level, p, now, consts);
-			if (script == null) {                       // not from this spot: come at the corner again
-				target = null;
-				stableTicks = 0;
+			if (script == null) {                       // not from this spot
 				status = "no way across from this spot";
+				if (cornerTries % 6 != 0) {              // stay in the corner and try a slightly different spot
+					Vec3 corner = cornerFor(now.y), mid = Vec3.atCenterOf(current);
+					double kx = 1 - 0.07 * (cornerTries % 3), kz = 1 - 0.07 * (cornerTries / 2 % 3);
+					runupPoint = new Vec3(mid.x + (corner.x - mid.x) * kx, now.y, mid.z + (corner.z - mid.z) * kz);
+					runupDone = false;
+					stillTicks = 0;
+					wantScript = true;
+					holdStill(level, p, now, consts, runupPoint);
+					return;
+				}
+				target = null;                           // look around again: maybe another block is the right one
+				stableTicks = 0;
 				holdStill(level, p, now, consts, null);
 				return;
 			}
@@ -623,7 +643,16 @@ public final class Bot {
 		if (script != null && target.equals(script.to) && current.equals(script.from)) {
 			// (compare with the plan: something may have pushed us)
 			double off = script.expected == null ? 0 : Math.hypot(script.expected.x - now.x, script.expected.z - now.z);
-			Sim.Input in = off > 0.02 && p.onGround() ? null : script.next();
+			if (script.at == script.run && p.onGround()) refine(level, p, now, consts, script);
+			boolean slips = false;
+			if (p.onGround() && script.at < script.run) {       // would this step take us off the block before the jump?
+				int at = script.at;
+				Sim.State n = now.copy();
+				Sim.step(n, script.next(), level, p, consts);
+				script.at = at;
+				slips = !n.onGround;
+			}
+			Sim.Input in = (off > 0.02 || slips) && p.onGround() ? null : script.next();
 			if (in == null && p.onGround()) {
 				script = null;
 				target = null;
@@ -694,7 +723,7 @@ public final class Bot {
 					Sim.step(b, new Sim.Input(yaw, k == 0 ? -1 : 0, false, false), level, p, c);
 					stays = b.onGround && supportedBy(level, b, platform);
 				}
-				if (stays && cornerTries < 10 && botTick - landTick < 240) {
+				if (stays && cornerTries < HARD_TRIES && botTick - landTick < HARD_TICKS) {
 					if (!current.equals(refusedOn)) {
 						refusedOn = current;
 						ParkourBot.say("§eSkipped a jump that would miss§r" + (c.canSprint ? "" : " (too hungry to sprint)") + ", trying again.");
@@ -739,7 +768,7 @@ public final class Bot {
 			return jumpNow.first;
 		}
 		// Last moment to stop, and nothing further along this run-up lands: don't go over the edge.
-		if (jumpNow.score < 0 && jumpLater.score < 0 && cornerTries < 10 && botTick - landTick < 240 && platform.size() == 1) {
+		if (jumpNow.score < 0 && jumpLater.score < 0 && cornerTries < HARD_TRIES && botTick - landTick < HARD_TICKS && platform.size() == 1) {
 			float yaw = yawTo(now, tc);
 			if (!canBrake(level, p, next, c, yaw) && canBrake(level, p, now, c, yaw) && bestRunScore(level, p, now, c) < 0) {
 				cornerTries++;
@@ -964,7 +993,7 @@ public final class Bot {
 				if (best >= 0.3) break;
 			}
 		}
-		if (best < 0.1 && cornerTries < 10 && botTick - landTick < 240) {
+		if (best < 0.1 && cornerTries < HARD_TRIES && botTick - landTick < HARD_TICKS) {
 			runupPoint = cornerFor(now.y);
 			wantScript = true;
 		}
@@ -975,7 +1004,7 @@ public final class Bot {
 	private static final class Script {
 		BlockPos from, to;
 		int walk, run, steer, at;                 // ticks walking, ticks until the jump, ticks of fixed steering, now
-		float firstYaw, runYaw, jumpYaw, airYaw;
+		float firstYaw, runYaw, jumpYaw, airYaw, along, turn;
 		Sim.State expected;                        // where the plan says we are after the last step
 		Sim.Input next() {
 			int k = at++;
@@ -990,6 +1019,8 @@ public final class Bot {
 	private int stillTicks;
 	private int pausesSaved;
 	private int cornerTries;                      // on this block
+	/** How long we keep working on a jump that would miss. (Stuck for 45 s warps back anyway, and falling costs the run too.) */
+	private static final int HARD_TRIES = 40, HARD_TICKS = 800;
 	private int blockedTicks;                     // waited this long on this block for someone's block to go
 	private boolean blocked;
 
@@ -1038,6 +1069,7 @@ public final class Bot {
 		float turn = Mth.wrapDegrees((float) (Mth.atan2(dz, dx) * 180 / Math.PI) - 90f - along) >= 0 ? 1 : -1;
 		double floor = Math.min(target.getY(), current.getY()) - 0.5, best = 0.03;
 		Script out = null;
+		boolean room = false;
 		Vec3 keep = aim;
 		aim = Vec3.ZERO;
 		// The jump has to start within a few hundredths of the edge. A first step at an angle shifts where the steps end
@@ -1058,21 +1090,67 @@ public final class Bot {
 							Sim.step(a, new Sim.Input(t < steer ? along + turn * ay : yawTo(a, targetCenter()), 1, true, false), level, p, c);
 						if (!a.onGround || !supportedBy(level, a, targetPlatform)) continue;
 						double in = inside(a);
-						if (in <= best) continue;
+						if (room && in <= best) continue;
+						boolean safe = withRoom(level, p, c, j, steer, along + turn * ay, floor);
+						if (!safe && in <= best) continue;
+						room |= safe;
 						best = in;
 						out = new Script();
 						out.from = current; out.to = target;
 						out.walk = walk; out.run = run; out.steer = steer;
+						out.along = along; out.turn = turn;
 						out.firstYaw = along + fy; out.runYaw = along; out.jumpYaw = along + turn * jy; out.airYaw = along + turn * ay;
 					}
 				}
 				if (last) break;
+				// not along the very side of the block: a few thousandths off and we'd slip off it
+				if (platform.size() == 1 && Math.abs(alongX ? n.z - current.getZ() - 0.5 : n.x - current.getX() - 0.5) > 0.775) break;
 				g = n;
 			}
 		}
 		aim = keep;
 		lastHard = String.format(java.util.Locale.ROOT, "%s -> %s corner jump %s", s(current), s(target), out == null ? "not found" : String.format(java.util.Locale.ROOT, "%.2f deep", best));
 		return out;
+	}
+
+	/** Does it still land when we're a few thousandths of a block off? */
+	private boolean withRoom(Level level, LocalPlayer p, Sim.Consts c, Sim.State j, int steer, float airYaw, double floor) {
+		for (int i = 0; i < 4; i++) {
+			Sim.State a = j.copy();
+			a.x += i == 0 ? 0.008 : i == 1 ? -0.008 : 0;
+			a.z += i == 2 ? 0.008 : i == 3 ? -0.008 : 0;
+			for (int t = 0; t < 20 && !a.onGround && a.y > floor; t++)
+				Sim.step(a, new Sim.Input(t < steer ? airYaw : yawTo(a, targetCenter()), 1, true, false), level, p, c);
+			if (!a.onGround || !supportedBy(level, a, targetPlatform)) return false;
+		}
+		return true;
+	}
+
+	/** At the edge: work the jump out again from where we really are. */
+	private void refine(Level level, LocalPlayer p, Sim.State now, Sim.Consts c, Script s) {
+		double floor = Math.min(target.getY(), current.getY()) - 0.5, best = 0;
+		boolean room = false;
+		for (int jy = 0; jy <= 28; jy += 2) {
+			Sim.State j = now.copy();
+			Sim.step(j, new Sim.Input(s.along + s.turn * jy, 1, true, true), level, p, c);
+			if (j.onGround) continue;
+			for (int ay = 0; ay <= 40; ay += 5) for (int steer = 3; steer <= 12; steer += 3) {
+				float air = s.along + s.turn * ay;
+				Sim.State a = j.copy();
+				for (int t = 0; t < 20 && !a.onGround && a.y > floor; t++)
+					Sim.step(a, new Sim.Input(t < steer ? air : yawTo(a, targetCenter()), 1, true, false), level, p, c);
+				if (!a.onGround || !supportedBy(level, a, targetPlatform)) continue;
+				double in = inside(a);
+				if (room && in <= best) continue;
+				boolean safe = withRoom(level, p, c, j, steer, air, floor);
+				if (!safe && in <= best) continue;
+				room |= safe;
+				best = in;
+				s.jumpYaw = s.along + s.turn * jy;
+				s.airYaw = air;
+				s.steer = steer;
+			}
+		}
 	}
 
 	/** Best landing score if we run at the target from this state and jump at the best moment. */
@@ -1127,13 +1205,24 @@ public final class Bot {
 		startWarp("asked to");
 	}
 
+	private static final int REST = 20 * 120, MAX_RESTS = 10;
+	private int resting, rests;
+
 	private void startWarp(String why) {
-		if (why.startsWith("fell") || why.startsWith("falling")) saveBlackbox("bot: " + why);
+		if (why.startsWith("fell") || why.startsWith("falling") || why.startsWith("stuck") || why.startsWith("no ")) {
+			String open = mc.screen == null ? "none" : mc.screen.getClass().getSimpleName();
+			saveBlackbox("bot: " + why + ", status " + status + ", open screen " + open);
+		}
 		reset();
 		release();
 		if (!warp.begin(why)) {
-			setEnabled(false);
-			ParkourBot.say("§cParkour bot OFF");
+			if (++rests > MAX_RESTS) {
+				setEnabled(false);
+				ParkourBot.say("§cParkour bot OFF");
+			} else {
+				resting = REST;
+				ParkourBot.say("§eResting 2 minutes§r, then trying again (" + rests + " of " + MAX_RESTS + "). J turns the bot off.");
+			}
 		}
 	}
 
@@ -1205,7 +1294,8 @@ public final class Bot {
 			}
 		}
 		BlockPos best = null;
-		double bestScore = 1e9;
+		double bestScore = 1e9, newerDist = 1e9;
+		BlockPos newer = null;               // only if there's nothing else
 		List<BlockPos> spawned = new ArrayList<>();
 		int maxUp = 1 + (int) Math.floor(Math.max(0, Sim.Consts.of(p).jumpPower - 0.42) * 8);
 		for (BlockPos base : platform.size() > 60 ? List.of(current) : platform) {
@@ -1217,6 +1307,11 @@ public final class Bot {
 						if (visited.contains(b) || platform.contains(b) || !standable(level, b)) continue;
 						if (picky && (course.isForeign(b) || !course.fits(lastFrom, current, b))) continue;
 						Long bb = born.get(b);
+						if (bb != null && course.atStart(bb)) {
+							double d = Vec3.atCenterOf(b).distanceTo(from);
+							if (d < newerDist) { newerDist = d; newer = b; }
+							continue;
+						}
 						if (bb != null && bb < ref && botTick - bb < 400 && !spawned.contains(b)) spawned.add(b);
 						Vec3 to = Vec3.atCenterOf(b).subtract(from);
 						Vec3 flat = new Vec3(to.x, 0, to.z);
@@ -1252,6 +1347,7 @@ public final class Bot {
 				}
 			}
 		}
+		if (best == null && newer != null && (!warp.on || onCourse || clearBlock(level, newer))) return newer;
 		return best;
 	}
 

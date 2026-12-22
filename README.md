@@ -15,10 +15,11 @@ The bot doesn't guess. It has an exact copy of vanilla player physics (input han
 - **Drops.** It walks off edges onto lower blocks when that lands better than jumping.
 - **Smooth camera.** The camera blends on every rendered frame, not just once per tick. To re-center itself it backs up instead of spinning around.
 - **Eats by itself.** When food drops to 14/20 it stops on a block, eats the best safe food from the hotbar, offhand or inventory, then carries on. Without that, at 6 food Minecraft stops you sprinting and long jumps miss.
-- **Never jumps to its death.** If the simulation says a jump off the edge would fall, it brakes and re-plans instead.
+- **Looks before it jumps.** If the simulation says a jump off the edge would fall, it brakes and looks for another way across.
+- **Follows its own course.** On infinite-parkour servers it tells its own blocks from other players' blocks, and waits when the server freezes.
 - **Safe stop.** Pressing J mid-jump finishes the jump, lands and brakes before letting go. Press J twice to stop instantly.
 - **Turbo mode.** When it already saw the next block during the flight and the jump checks out clean, it jumps again the moment it lands, keeping its sprint. About 17% faster than elite in testing.
-- **Restarts by itself (auto-warp).** Off the course (on land with no parkour around, fell, stuck, died, or the server says "You lost"), it runs `/warp parkour`, walks to the nearest gold pressure plate (pathfinding around walls, lava and other plates), and starts again once it sees a clear 1-block parkour block.
+- **Restarts by itself (auto-warp).** Off the course (on land with no parkour around, fell, stuck, died, or the server says "You lost"), it runs `/warp parkour`, walks to the nearest gold pressure plate (pathfinding around walls, lava and other plates), and starts again once it sees a clear 1-block parkour block. If a few warps in a row don't work, it rests for 2 minutes and tries again, up to 10 times.
 - **Knows when a run is done.** It reads the course's "You receive $..." messages: it starts over the moment a run hits the payout cap, or after too many blocks without a reward.
 - **Recruits for your clan.** With `/clanad on`, once a minute it stops on a block, says a clan line in chat, and jumps on. Pick lines by clicking them in chat. It counts how many people applied to join within 2 minutes of each line. If a player just asked for a clan ("which clan has a totem farm?"), it answers them by name instead. It stops by itself if the server mutes you.
 - **Two accounts, one team.** In duo mode two accounts take turns, so each talks once a minute and together there's a message every 30 seconds.

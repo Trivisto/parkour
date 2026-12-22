@@ -58,7 +58,7 @@ public final class AutoWarp {
 	/** Start a recovery. Returns false if we've tried too often (the bot should stop). */
 	boolean begin(String reason) {
 		if (++tries > MAX_TRIES) {
-			ParkourBot.say("§cParkour bot: tried " + MAX_TRIES + " warps in a row without getting back onto a course, stopping.§r (" + reason + ")");
+			ParkourBot.say("§cParkour bot: tried " + MAX_TRIES + " warps in a row without getting back onto a course.§r (" + reason + ")");
 			phase = Phase.IDLE;
 			return false;
 		}

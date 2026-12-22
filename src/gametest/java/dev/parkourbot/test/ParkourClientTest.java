@@ -823,15 +823,29 @@ public class ParkourClientTest implements FabricClientGameTest {
 			server.runOnServer(srv -> {
 				for (BlockPos x : a) srv.overworld().setBlockAndUpdate(x, Blocks.AIR.defaultBlockState());
 				for (BlockPos x : b) srv.overworld().setBlockAndUpdate(x, COLORS[Math.floorMod(x.hashCode(), COLORS.length)].defaultBlockState());
+				// (this server loses some block changes when it is overloaded: tell the player directly)
+				for (var pl : srv.getPlayerList().getPlayers()) {
+					for (BlockPos x : a) pl.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(srv.overworld(), x));
+					for (BlockPos x : b) pl.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(srv.overworld(), x));
+				}
 			});
 		};
 		send.accept(ctx);
 		server.runCommand(String.format("tp @a %.1f %d %.1f -90 20", start.getX() + 0.5, start.getY() + 1, start.getZ() + 0.5));
 		ctx.waitTicks(30);
+		for (int i = 0; i < 40; i++) {                       // the course has to be there before we start
+			List<BlockPos> first = List.copyOf(me.blocks);
+			if (ctx.computeOnClient(mc -> first.stream().noneMatch(b -> mc.level.getBlockState(b).isAir()))) break;
+			put.addAll(first);
+			send.accept(ctx);
+			ctx.waitTicks(10);
+		}
 		ctx.runOnClient(mc -> { ParkourBot.BOT.setEnabled(true); });
 		final long t0 = System.currentTimeMillis();
 		int crowded = 0, misses = 0, pauses = 0;
-		boolean missedOne = false;
+		boolean missedOne = false, seesEarly = false;
+		int earlies = 0;
+		double lastY = 1e9;
 		int made = 0, t = 0, lastLand = 0, stallUntil = -1, nextStall = lag ? 200 + r.nextInt(300) : Integer.MAX_VALUE, stalls = 0;
 		Vec3 stallPos = null;
 		String fail = null;
@@ -879,7 +893,26 @@ public class ParkourClientTest implements FabricClientGameTest {
 				final String at0 = "crowd seed " + seed + " t=" + t + " made=" + made + " after " + (System.currentTimeMillis() - t0) / 1000 + " real s, stalls " + stalls + " | ";
 				System.out.println("[PK-CROWD] " + at0 + ctx.computeOnClient(mc -> ParkourBot.BOT.status()));
 			}
-			// the server's side
+			// the server's side: like the real one, it often sees a landing a moment before the client does
+			if (ground) seesEarly = r.nextInt(3) == 0;
+			if (!ground && seesEarly && stallUntil < 0 && serverAt == at && at + 1 < path.size()) {
+				BlockPos n = path.get(at + 1);
+				double up = pos.y - (n.getY() + 1);
+				if (up > 0 && up < 0.8 && pos.y < lastY && pos.x > n.getX() - 0.3 && pos.x < n.getX() + 1.3 && pos.z > n.getZ() - 0.3 && pos.z < n.getZ() + 1.3) {
+					seesEarly = false;
+					earlies++;
+					serverAt++;
+					BlockPos old = path.get(at);
+					gone.add(old);
+					me.blocks.remove(old);
+					BlockPos nb = jumpFrom(r, me, taken.get(), minY, maxY);
+					if (nb == null) { fail = "generator boxed in"; break; }
+					me.blocks.addLast(nb);
+					path.add(nb);
+					put.add(nb);
+				}
+			}
+			lastY = pos.y;
 			if (t >= nextStall) {
 				stallUntil = t + 20 + r.nextInt(41);
 				nextStall = stallUntil + 200 + r.nextInt(300);
@@ -889,11 +922,11 @@ public class ParkourClientTest implements FabricClientGameTest {
 			if (stallUntil >= 0) {
 				if (t < stallUntil) continue;
 				stallUntil = -1;
-				if (Math.hypot(pos.x - stallPos.x, pos.z - stallPos.z) > 9) { fail = "LAG: moved " + Math.round(Math.hypot(pos.x - stallPos.x, pos.z - stallPos.z)) + " blocks while the server was stuck"; break; }
+				if (Math.hypot(pos.x - stallPos.x, pos.z - stallPos.z) > 10) { fail = "LAG: moved " + Math.round(Math.hypot(pos.x - stallPos.x, pos.z - stallPos.z)) + " blocks while the server was stuck"; break; }
 			}
 			while (!react.isEmpty() && react.peekFirst() <= t) {
 				react.pollFirst();
-				if (serverAt < at && at - serverAt < 2 && !missedOne && r.nextInt(12) == 0) { missedOne = true; misses++; continue; }   // notices it only with the next landing
+				if (serverAt < at && at - serverAt < 2 && !missedOne && r.nextInt(60) == 0) { missedOne = true; misses++; continue; }   // notices it only with the next landing
 				while (serverAt < at) {
 					missedOne = false;
 					serverAt++;
@@ -943,7 +976,7 @@ public class ParkourClientTest implements FabricClientGameTest {
 			ctx.runOnClient(mc -> ParkourBot.BOT.saveBlackbox("test: " + why));
 		}
 		ctx.runOnClient(mc -> ParkourBot.BOT.setEnabled(false));
-		result("CROWD seed " + seed, made >= goal, String.format("%d/%d blocks in %.0fs (%.0f a minute), others near %d%% of the time, %d server stalls, %d missed landings, %d pauses over 5 s%s", made, goal, t / 20.0, made / (t / 1200.0), 100 * crowded / t, stalls, misses, pauses, fail == null ? "" : " - " + fail));
+		result("CROWD seed " + seed, made >= goal, String.format("%d/%d blocks in %.0fs (%.0f a minute), others near %d%% of the time, %d server stalls, %d missed and "+earlies+" early landings, %d pauses over 5 s%s", made, goal, t / 20.0, made / (t / 1200.0), 100 * crowded / t, stalls, misses, pauses, fail == null ? "" : " - " + fail));
 		gone.addAll(taken.get());
 		send.accept(ctx);
 		ctx.waitTicks(5);

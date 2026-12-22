@@ -125,6 +125,7 @@
   <nav>
     <a class="logo" href="#"><svg viewBox="0 0 16 16"><rect x="1" y="9" width="6" height="6" rx="1" fill="#38bdf8"/><rect x="9" y="3" width="6" height="6" rx="1" fill="#a3e635"/></svg>Parkour Bot</a>
     <div class="links">
+      <a href="#new">New</a>
       <a href="#features">Features</a>
       <a href="#how">How it works</a>
       <a href="#commands">Commands</a>
@@ -132,7 +133,7 @@
     </div>
   </nav>
   <div class="hero-inner">
-    <div class="tag">● Fabric · Minecraft 1.21.11 · Free &amp; open source</div>
+    <div class="tag">● Version 1.6.3 · Fabric · Minecraft 1.21.11 · Free &amp; open source</div>
     <h1>Sky parkour that <span class="grad">doesn't miss.</span></h1>
     <p class="lead">Parkour Bot jumps block to block for you. Before each jump it runs the exact same physics as Minecraft and tries dozens of moves, then does the one that lands in the middle of the next block.</p>
     <div class="btns">
@@ -151,13 +152,24 @@
 
 <section>
   <div class="eyebrow">Tested, not guessed</div>
-  <h2>Built to never fall.</h2>
-  <p class="sub">Every change goes through an automated in-game test that builds sky courses: jumps up, down and diagonal, blocks that spawn late or out of order, and infinite-parkour courses that keep a few blocks ahead in a random layout. It checks that the bot gets through without falling or skipping a block.</p>
+  <h2>Built not to fall.</h2>
+  <p class="sub">Every change goes through an automated in-game test that builds sky courses: jumps up, down and diagonal, blocks that spawn late or out of order, and infinite-parkour courses that keep a few blocks ahead in a random layout. It checks whether the bot gets through without falling or skipping a block. The newest courses also copy other players' blocks and server freezes.</p>
   <div class="stats">
     <div class="stat"><b class="c-s">4,000+</b><small>blocks jumped in a row by a player</small></div>
     <div class="stat"><b class="c-l">1:1</b><small>copy of vanilla movement physics</small></div>
     <div class="stat"><b class="c-g">20×/s</b><small>re-plans every single tick</small></div>
     <div class="stat"><b style="color:var(--rose)">−8 → +1</b><small>blocks of height it handles</small></div>
+  </div>
+</section>
+
+<section id="new">
+  <div class="eyebrow">New in 1.6.3</div>
+  <h2>Stays on its own blocks.</h2>
+  <p class="sub">On busy infinite-parkour servers, 1.6.2 finished two runs of 2,000 blocks back to back. Recordings from the first one showed what still slowed it down, and this version fixes that.</p>
+  <div class="grid">
+    <div class="card"><div class="icon" style="background:#26300f">🧭</div><h3>No more skipped blocks</h3><p>Servers often place your next block a moment before you see yourself land. The bot now counts those blocks as yours, instead of standing still and trying to jump past them.</p></div>
+    <div class="card"><div class="icon" style="background:#0c2a3d">📐</div><h3>Better corner jumps</h3><p>For the hardest jumps it picks a run-up with room for error, keeps away from the side of the block, and works the jump out again right at the edge.</p></div>
+    <div class="card"><div class="icon" style="background:#301418">📡</div><h3>Handles server freezes</h3><p>If the server stops reacting, it waits on the next block until the server is back, so it isn't thrown back for moving too far.</p></div>
   </div>
 </section>
 
@@ -172,7 +184,7 @@
     <div class="card"><div class="icon" style="background:#0f2a26">🎥</div><h3>Smooth camera</h3><p>The camera blends smoothly on every frame, not just 20 times a second. To re-center, it backs up instead of spinning around.</p></div>
     <div class="card"><div class="icon" style="background:#301418">🛑</div><h3>Safe stop</h3><p>Press <kbd>J</kbd> mid-jump and it finishes the jump, lands and brakes before handing control back. Press twice to stop instantly.</p></div>
     <div class="card"><div class="icon" style="background:#2a2410">🍞</div><h3>Eats by itself</h3><p>At 14/20 food it stops on a block, eats the best safe food from your hotbar, offhand or inventory, then keeps jumping. Never rotten flesh, never your golden apples.</p></div>
-    <div class="card"><div class="icon" style="background:#13262e">🛟</div><h3>Never jumps to its death</h3><p>If the simulation says a jump would fall short, it brakes on the edge and re-plans instead of going for it.</p></div>
+    <div class="card"><div class="icon" style="background:#13262e">🛟</div><h3>Looks before it jumps</h3><p>If the simulation says a jump would fall short, it brakes on the edge and looks for another way across.</p></div>
     <div class="card"><div class="icon" style="background:#1a1f3d">🔁</div><h3>Restarts by itself</h3><p>Off the course (on land, fell, stuck, died, or the server says you lost)? It runs <code>/warp parkour</code>, walks to the nearest gold pressure plate around walls and lava, and starts again once it sees a clear parkour block.</p></div>
     <div class="card"><div class="icon" style="background:#22300f">💰</div><h3>Knows when a run is done</h3><p>Reads the course's money messages. Starts over when a run hits the payout cap, or when it's gone too many blocks without a reward.</p></div>
     <div class="card"><div class="icon" style="background:#33270b">🛡️</div><h3>Auto totem</h3><p><code>/autototem on</code> keeps a totem in your offhand. When one is used, the next one goes in right away, also when the bot is off. What you held there goes to your inventory.</p></div>
@@ -252,8 +264,9 @@
 
   <details><summary>Does it work on servers?</summary><p>It's client-side, so it works anywhere you can play. But many multiplayer servers don't allow bots, movement automation, auto totem or automatic chat messages, so check a server's rules before using it there. You're responsible for where you use it.</p></details>
   <details><summary>It's standing still. Is it stuck?</summary><p>It's probably waiting for the next block to load (the action bar says so). It only jumps to blocks that are close enough to be the next block. If nothing shows up for a while and auto-warp is on, it warps back to the start by itself.</p></details>
+  <details><summary>Can it still lose a run?</summary><p>Yes. On a shared course another player's block can appear right in front of it in mid-air, and nothing can dodge that. With auto-warp on it starts a new run by itself.</p></details>
   <details><summary>Which mode should I use?</summary><p>Turbo is the fastest when the course already shows the next blocks. If blocks only appear late or out of order, normal mode (<code>/parkour wait 1</code>) is the safest: it's the one that passes every test course.</p></details>
-  <details><summary>Does auto-warp work on my server?</summary><p>It needs a warp command that takes you to the parkour start and a gold (light weighted) pressure plate that starts the course. Set the command with <code>/parkour autowarp command</code>, or turn it off with <code>/parkour autowarp off</code>. If the warp doesn't work, it stops after a few tries instead of spamming.</p></details>
+  <details><summary>Does auto-warp work on my server?</summary><p>It needs a warp command that takes you to the parkour start and a gold (light weighted) pressure plate that starts the course. Set the command with <code>/parkour autowarp command</code>, or turn it off with <code>/parkour autowarp off</code>. If the warp doesn't work after a few tries, it rests for 2 minutes before trying again, and turns itself off after 10 rests.</p></details>
   <details><summary>How do I use my own clan messages?</summary><p>Type <code>/clanad clan &lt;your clan&gt;</code> and the built-in lines use that name. They also mention a base, a totem farm and a trims shop, so turn off what doesn't fit your clan in <code>/clanad list</code>, add your own with <code>/clanad add</code>, and use <code>/clanad answer off</code>. Many servers mute people who repeat the same line, so keep several different ones.</p></details>
   <details><summary>Will it take fall damage on big drops?</summary><p>It can land on blocks up to 8 below, but in survival any drop over about 3 blocks hurts, just like when you do it yourself.</p></details>
   <details><summary>Can I build it myself?</summary><p>Yes, it's MIT-licensed. Clone the repo and run <code>./gradlew build</code>. <code>./gradlew runClientGameTest</code> runs the automated sky-course test.</p></details>

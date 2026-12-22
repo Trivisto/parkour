@@ -22,8 +22,12 @@ final class Course {
 	static final int LATE = 8;
 	/** Longest wait for it. If it never noticed a landing after all, that wasn't lag: hardly wait the next times. */
 	private static final int GIVE_UP = 60;
-	/** The server misses a single landing about every 15 blocks, which is harmless. Lag is this many in a row. */
-	private static final int IN_A_ROW = 3;
+	/**
+	 * The server misses a single landing about every 15 blocks, which is harmless. So after one that went unnoticed, wait
+	 * on the next block until that one is noticed: 2-4 ticks when all is well. A frozen server throws us back once we're
+	 * more than 10 blocks from where it last saw us, so we can't wait for a second one to go missing.
+	 */
+	private int inARow = 1;          // 2 when waiting turned out to be for nothing too often
 
 	private static final class Landing {
 		final BlockPos behind;      // the block we came from: vanishes when the server notices this landing
@@ -54,6 +58,8 @@ final class Course {
 	private boolean removes;           // this server removes the blocks behind us (kept between runs)
 	int waits;                         // times we waited for a server that was behind
 	private boolean waiting;
+	private Landing early;             // a landing the server noticed before we did
+	private int falseAlarms;
 
 	void reset() {
 		landings.clear();
@@ -67,6 +73,9 @@ final class Course {
 		tail = beforeTail = null;
 		noticedInARow = 0;
 		waiting = false;
+		early = null;
+		inARow = 1;
+		falseAlarms = 0;
 	}
 
 	/** This server removes the blocks behind us, so we can tell our course apart. */
@@ -77,6 +86,9 @@ final class Course {
 
 	/** Could b come after a on this server's courses? */
 	boolean fits(BlockPos before, BlockPos a, BlockPos b) { return step(a, b) && turn(before, a, b) < 9; }
+
+	/** In the first jumps of a run our blocks were all there from the start: one that came after we set off is someone else's. */
+	boolean atStart(long born) { return removes && landNo < ahead - 1 && landNo > 0 && born >= landings.peekFirst().at - 3; }
 
 	boolean isForeign(BlockPos b) { return foreign.contains(b); }
 
@@ -94,7 +106,13 @@ final class Course {
 				if (otherTimes >= 5 && a >= 1) { ahead = a; otherTimes = 0; }
 			}
 		}
-		landings.addLast(new Landing(from, tick, landNo));
+		// The server often sees us land before we do (up to 3 ticks): then this landing is already in the list.
+		if (early != null && early.behind.equals(from) && tick - early.at <= 20) early = null;
+		else {
+			if (early != null) landings.remove(early);
+			early = null;
+			landings.addLast(new Landing(from, tick, landNo));
+		}
 		int dy = to.getY() - from.getY();
 		if (dy >= -4 && dy <= 1) {
 			steps++;
@@ -117,6 +135,11 @@ final class Course {
 		own.remove(b);
 		foreign.remove(b);
 		births.removeIf(x -> x.pos.equals(b));
+		// The block we're jumping from is gone, but we haven't landed yet: the server saw us land first.
+		if (b.equals(lastLanded) && early == null) {
+			early = new Landing(b, tick, landNo + 1);
+			landings.addLast(early);
+		}
 		boolean later = false;
 		for (var it = landings.descendingIterator(); it.hasNext(); ) {
 			Landing l = it.next();
@@ -134,8 +157,10 @@ final class Course {
 
 	/** Once a tick, after the block news: which of the new blocks came with one of our landings? */
 	void tick(long now) {
+		if (tail != null) together(now);
 		for (boolean sure : new boolean[]{true, false}) for (Landing l : landings) {
 			if (l.noticed < 0 || l.paired || l.sure != sure) continue;
+			if (tail != null && now - l.noticed < 1 && unpairedAt(l.noticed) > 1) continue;    // several at once: see together()
 			Birth best = null;
 			double least = 1e9;
 			int many = 0;
@@ -173,6 +198,59 @@ final class Course {
 			placedBy.remove(old);
 		}
 		if (foreign.size() > 2000) foreign.clear();
+	}
+
+	private int unpairedAt(long noticed) {
+		int n = 0;
+		for (Landing l : landings) if (l.noticed == noticed && !l.paired) n++;
+		return n;
+	}
+
+	/** After lag the server catches up on several landings at once: find the order in which its new blocks make a course. */
+	private void together(long now) {
+		for (Landing first : landings) {
+			long at = first.noticed;
+			if (at < 0 || first.paired || now - at < 1) continue;
+			int n = unpairedAt(at);
+			if (n < 2 || n > 8) continue;
+			java.util.List<Birth> near = new java.util.ArrayList<>();
+			for (Birth b : births) if (Math.abs(b.at - at) <= 1 && !own.contains(b.pos)) near.add(b);
+			if (near.size() < n || near.size() > 16) return;
+			Birth[] best = new Birth[n];
+			double[] least = {1e9};
+			order(near, new Birth[n], 0, 0, at, beforeTail, tail, best, least);
+			if (least[0] >= 1e9) return;
+			int i = 0;
+			for (Landing l : landings) {
+				if (l.noticed != at || l.paired) continue;
+				Birth b = best[i++];
+				own.add(b.pos);
+				placedBy.put(b.pos, l.number);
+				after.put(tail, b.pos);
+				births.remove(b);
+				beforeTail = tail;
+				tail = b.pos;
+				l.paired = true;
+			}
+			return;
+		}
+	}
+
+	private void order(java.util.List<Birth> near, Birth[] path, int k, double cost, long at, BlockPos before, BlockPos from, Birth[] best, double[] least) {
+		if (cost >= least[0]) return;
+		if (k == path.length) {
+			least[0] = cost;
+			System.arraycopy(path, 0, best, 0, k);
+			return;
+		}
+		next:
+		for (Birth b : near) {
+			for (int i = 0; i < k; i++) if (path[i] == b) continue next;
+			double t = turn(before, from, b.pos);
+			if (!step(from, b.pos) || t >= 9) continue;
+			path[k] = b;
+			order(near, path, k + 1, cost + t + 4 * Math.abs(b.at - at), at, from, b.pos, best, least);
+		}
 	}
 
 	/** Could this be one jump of this server's courses? (measured on 280 MinePeak jumps, with some room) */
@@ -266,15 +344,20 @@ final class Course {
 	boolean serverBehind(long now) {
 		if (!following()) return false;
 		Landing newest = landings.peekLast();
+		if (newest == null || newest.noticed >= 0) { waiting = false; return false; }
 		int missed = 0;
-		long youngest = 0;
 		for (Landing l : landings) {
 			if (l.noticed >= 0) { missed = 0; continue; }
 			if (l == newest) continue;
-			if (now - l.at >= LATE) { missed++; youngest = now - l.at; }
+			if (now - l.at >= LATE) { missed++; }
 		}
 		// (once it took too long it wasn't lag either: go on)
-		boolean behind = missed >= IN_A_ROW && youngest <= GIVE_UP;
+		boolean behind = missed >= inARow;
+		if (behind && now - newest.at > GIVE_UP) {
+			behind = false;
+			for (Landing l : landings) if (l != newest && l.noticed < 0) { l.noticed = now; l.paired = true; }
+			if (++falseAlarms >= 2) inARow = 2;
+		}
 		if (behind && !waiting) waits++;
 		waiting = behind;
 		return behind;
