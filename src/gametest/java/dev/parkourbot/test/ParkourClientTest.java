@@ -830,7 +830,8 @@ public class ParkourClientTest implements FabricClientGameTest {
 		ctx.waitTicks(30);
 		ctx.runOnClient(mc -> { ParkourBot.BOT.setEnabled(true); });
 		final long t0 = System.currentTimeMillis();
-		int crowded = 0;
+		int crowded = 0, misses = 0, pauses = 0;
+		boolean missedOne = false;
 		int made = 0, t = 0, lastLand = 0, stallUntil = -1, nextStall = lag ? 200 + r.nextInt(300) : Integer.MAX_VALUE, stalls = 0;
 		Vec3 stallPos = null;
 		String fail = null;
@@ -850,6 +851,7 @@ public class ParkourClientTest implements FabricClientGameTest {
 						if (i > at + 1) fail = "SKIPPED a block of its own";
 						at = i;
 						made++;
+						if (t - lastLand > 100) pauses++;
 						lastLand = t;
 						react.add(t + 2 + r.nextInt(3));
 						break;
@@ -891,7 +893,9 @@ public class ParkourClientTest implements FabricClientGameTest {
 			}
 			while (!react.isEmpty() && react.peekFirst() <= t) {
 				react.pollFirst();
-				if (serverAt < at) {
+				if (serverAt < at && at - serverAt < 2 && !missedOne && r.nextInt(12) == 0) { missedOne = true; misses++; continue; }   // notices it only with the next landing
+				while (serverAt < at) {
+					missedOne = false;
 					serverAt++;
 					BlockPos old = path.get(serverAt - 1);
 					gone.add(old);
@@ -939,7 +943,7 @@ public class ParkourClientTest implements FabricClientGameTest {
 			ctx.runOnClient(mc -> ParkourBot.BOT.saveBlackbox("test: " + why));
 		}
 		ctx.runOnClient(mc -> ParkourBot.BOT.setEnabled(false));
-		result("CROWD seed " + seed, made >= goal, String.format("%d/%d blocks in %.0fs (%.0f a minute), others near %d%% of the time, %d server stalls%s", made, goal, t / 20.0, made / (t / 1200.0), 100 * crowded / t, stalls, fail == null ? "" : " - " + fail));
+		result("CROWD seed " + seed, made >= goal, String.format("%d/%d blocks in %.0fs (%.0f a minute), others near %d%% of the time, %d server stalls, %d missed landings, %d pauses over 5 s%s", made, goal, t / 20.0, made / (t / 1200.0), 100 * crowded / t, stalls, misses, pauses, fail == null ? "" : " - " + fail));
 		gone.addAll(taken.get());
 		send.accept(ctx);
 		ctx.waitTicks(5);

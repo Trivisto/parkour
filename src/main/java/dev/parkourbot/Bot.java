@@ -424,6 +424,10 @@ public final class Bot {
 
 		// The server hasn't noticed our last landing yet (lag): wait here. Jumping on would reach it all at once later,
 		// look like teleporting and end the run.
+		if (current != null && onCourse && botTick - landTick == 100 && !ads.active() && !eat.active() && pausesSaved < 15) {
+			pausesSaved++;
+			saveBlackbox("pause: 5 s on one block: " + status);
+		}
 		if (current != null && p.onGround() && !jumpedLastTick && !stopping && course.serverBehind(botTick)) {
 			target = null;
 			candidate = null;
@@ -581,7 +585,7 @@ public final class Bot {
 			if (still && (off < 0.08 || stillTicks >= 6 && off < 0.3)) {
 				runupDone = true;
 				// not quite where we wanted to stand, and from here it won't work: work it out exactly
-				if (!wantScript && off >= 0.08 && cornerTries < 10 && bestRunScore(level, p, now, consts) < 0.1) wantScript = true;
+				if (!wantScript && off >= 0.08 && cornerTries < 10 && botTick - landTick < 240 && bestRunScore(level, p, now, consts) < 0.1) wantScript = true;
 			} else {
 				status = "backing up for a run-up";
 				holdStill(level, p, now, consts, runupPoint);
@@ -590,7 +594,7 @@ public final class Bot {
 		}
 
 		// Another player's block in the way? Theirs go away again when they move on.
-		if (p.onGround() && blocked && course.knowsShape() && blockedTicks < 300) {
+		if (p.onGround() && blocked && course.knowsShape() && blockedTicks < 60) {
 			blockedTicks++;
 			blocked = false;
 			target = null;
@@ -690,7 +694,7 @@ public final class Bot {
 					Sim.step(b, new Sim.Input(yaw, k == 0 ? -1 : 0, false, false), level, p, c);
 					stays = b.onGround && supportedBy(level, b, platform);
 				}
-				if (stays && cornerTries < 10) {
+				if (stays && cornerTries < 10 && botTick - landTick < 240) {
 					if (!current.equals(refusedOn)) {
 						refusedOn = current;
 						ParkourBot.say("§eSkipped a jump that would miss§r" + (c.canSprint ? "" : " (too hungry to sprint)") + ", trying again.");
@@ -735,7 +739,7 @@ public final class Bot {
 			return jumpNow.first;
 		}
 		// Last moment to stop, and nothing further along this run-up lands: don't go over the edge.
-		if (jumpNow.score < 0 && jumpLater.score < 0 && cornerTries < 10 && platform.size() == 1) {
+		if (jumpNow.score < 0 && jumpLater.score < 0 && cornerTries < 10 && botTick - landTick < 240 && platform.size() == 1) {
 			float yaw = yawTo(now, tc);
 			if (!canBrake(level, p, next, c, yaw) && canBrake(level, p, now, c, yaw) && bestRunScore(level, p, now, c) < 0) {
 				cornerTries++;
@@ -941,7 +945,7 @@ public final class Bot {
 		if (best > here + 0.02) runupPoint = pt;
 		best = Math.max(best, here);
 		if (best >= 0.1) return;
-		if (inTheWay(level) && course.knowsShape() && blockedTicks < 300) {
+		if (inTheWay(level) && course.knowsShape() && blockedTicks < 60) {
 			blocked = true;
 			runupPoint = null;
 			return;
@@ -960,7 +964,7 @@ public final class Bot {
 				if (best >= 0.3) break;
 			}
 		}
-		if (best < 0.1 && cornerTries < 10) {
+		if (best < 0.1 && cornerTries < 10 && botTick - landTick < 240) {
 			runupPoint = cornerFor(now.y);
 			wantScript = true;
 		}
@@ -984,6 +988,7 @@ public final class Bot {
 	private Script script;
 	private boolean wantScript;
 	private int stillTicks;
+	private int pausesSaved;
 	private int cornerTries;                      // on this block
 	private int blockedTicks;                     // waited this long on this block for someone's block to go
 	private boolean blocked;
@@ -1183,11 +1188,12 @@ public final class Bot {
 			dir = dir.lengthSqr() < 1e-4 ? new Vec3(0, 0, 1) : dir.normalize();
 		}
 		// Our own course, when we can tell it from the other players' ones.
-		BlockPos ours = course.next(current);
+		boolean lost = p.onGround() && botTick - landTick > 100;      // 5 s on one block: our idea of the course must be wrong
+		BlockPos ours = lost ? null : course.next(current);
 		if (ours != null && !visited.contains(ours) && standable(level, ours)) return ours;
-		boolean picky = course.knowsShape() && nothingOfOurs < 60;
+		boolean picky = !lost && course.knowsShape() && nothingOfOurs < 25;
 		BlockPos goal = course.firstAhead(visited);
-		if (goal != null && nothingOfOurs < 60 && !course.atEnd(current)) {
+		if (goal != null && !lost && nothingOfOurs < 25 && !course.atEnd(current)) {
 			BlockPos hop = course.exactly(course.hops(current, goal), lastFrom, current, goal, at -> stepsFrom(level, at));
 			if (hop != null && !visited.contains(hop) && standable(level, hop)) return hop;
 		}

@@ -20,7 +20,10 @@ import java.util.Set;
 final class Course {
 	/** The server gets this long to notice a landing before we wait for it (ticks). */
 	static final int LATE = 8;
-	private static final int GIVE_UP = 200;
+	/** Longest wait for it. If it never noticed a landing after all, that wasn't lag: hardly wait the next times. */
+	private static final int GIVE_UP = 60;
+	/** The server misses a single landing about every 15 blocks, which is harmless. Lag is this many in a row. */
+	private static final int IN_A_ROW = 3;
 
 	private static final class Landing {
 		final BlockPos behind;      // the block we came from: vanishes when the server notices this landing
@@ -263,13 +266,15 @@ final class Course {
 	boolean serverBehind(long now) {
 		if (!following()) return false;
 		Landing newest = landings.peekLast();
-		boolean behind = false;
+		int missed = 0;
+		long youngest = 0;
 		for (Landing l : landings) {
-			if (l == newest || l.noticed >= 0) continue;
-			long age = now - l.at;
-			if (age > GIVE_UP) { l.noticed = now; l.paired = true; tail = null; continue; }
-			if (age >= LATE) behind = true;
+			if (l.noticed >= 0) { missed = 0; continue; }
+			if (l == newest) continue;
+			if (now - l.at >= LATE) { missed++; youngest = now - l.at; }
 		}
+		// (once it took too long it wasn't lag either: go on)
+		boolean behind = missed >= IN_A_ROW && youngest <= GIVE_UP;
 		if (behind && !waiting) waits++;
 		waiting = behind;
 		return behind;
